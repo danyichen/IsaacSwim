@@ -238,14 +238,17 @@ def test_auto_shapes_default_reads_geometry(monkeypatch):
 
     seen = {}
 
-    def fake(asset, body_names, mesh_buoyancy):
-        seen["bodies"] = body_names
+    def fake(asset, body_names, mesh_buoyancy, prefer_collision, split_parts):
+        seen.update(bodies=body_names, prefer_collision=prefer_collision, split_parts=split_parts)
         return [FluidShape(body=n, semiaxes=(0.1, 0.1, 0.1)) for n in body_names]
 
     monkeypatch.setattr(usd, "shapes_from_articulation_usd", fake)
     hydro = Hydrodynamics(cfg(shapes=[], auto_shapes=True, auto_body_pattern="arm"), FakeAsset())
     assert seen["bodies"] == ["arm"]
+    assert (seen["prefer_collision"], seen["split_parts"]) == (False, True)
     assert hydro.wrench.n_slots == 1
+    Hydrodynamics(cfg(shapes=[], auto_shapes="mujoco", auto_body_pattern="arm"), FakeAsset())
+    assert (seen["prefer_collision"], seen["split_parts"]) == (True, False)
     with pytest.raises(ValueError, match="auto_shapes"):
         Hydrodynamics(cfg(shapes=[], auto_shapes="box"), FakeAsset())
 

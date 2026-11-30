@@ -1,4 +1,4 @@
-"""Fluid shapes from USD geometry, one per collision prim, as MuJoCo does per geom."""
+"""Fluid shapes from USD geometry, one per prim or per closed part of a multi-part mesh."""
 
 from __future__ import annotations
 
@@ -9,10 +9,12 @@ import numpy as np
 
 from isaacswim.meshvolume import (
     TriMesh,
+    connected_parts,
     principal_obb,
     quat_apply,
     quat_mul,
     triangulate,
+    weld,
 )
 from isaacswim.meshvolume import mat_to_quat as _mat_to_quat
 from isaacswim.shapes import DEFAULT_COEF, FluidShape
@@ -96,12 +98,45 @@ def _decompose(xf: np.ndarray):
     return pos, _mat_to_quat(R.T), scale
 
 
+def _part_shapes(body, pts, faces, pos, quat, scale, coef, min_size):
+    """One drag ellipsoid per closed part of a mesh."""
+    pts, faces = weld(pts, faces)
+    out = []
+    for p_pts, p_faces, closed in connected_parts(pts, faces):
+        if not closed or float(np.max(np.ptp(p_pts * scale, axis=0))) < min_size:
+            continue
+        try:
+            s = FluidShape.from_mesh(body, p_pts, p_faces, pos=pos, quat=quat, scale=scale,
+                                     volume=0.0, check_watertight=False)
+        except ValueError:
+            continue
+        s.mesh = None
+        s.coef = np.array(coef, dtype=np.float64).copy()
+        s.coef[3] = 0.0
+        out.append(s)
+    out.sort(key=lambda s: -float(np.prod(s.semiaxes)))
+    kept = []
+    for s in out:
+        inside = False
+        for big in kept:
+            d = quat_apply(np.array([big.quat[0], *(-np.asarray(big.quat[1:]))]),
+                           np.asarray(s.pos) - np.asarray(big.pos))
+            if float(np.sum((d / np.asarray(big.semiaxes)) ** 2)) < 1.0:
+                inside = True
+                break
+        if not inside:
+            kept.append(s)
+    return kept
+
+
 def shapes_from_usd_stage(stage, *, body_names: Sequence[str] | None = None,
                           rename: dict[str, str] | None = None,
                           coef=None, include_meshes: bool = True,
                           include_invisible: bool = True,
                           mesh_buoyancy: bool = True,
-                          prefer_collision: bool = True,
+                          prefer_collision: bool = False,
+                          split_parts: bool = True,
+                          min_part_size: float = 0.03,
                           verbose: bool = True) -> list[FluidShape]:
     try:
         from pxr import Usd, UsdGeom, UsdPhysics
@@ -124,6 +159,7 @@ def shapes_from_usd_stage(stage, *, body_names: Sequence[str] | None = None,
                          "there are no rigid bodies to attach drag ellipsoids to")
 
     shapes: list[FluidShape] = []
+    n_parts = 0
     skipped: list[tuple[str, str]] = []
     open_meshes: list[tuple[str, int]] = []
     seen: set[str] = set()
@@ -145,8 +181,12 @@ def shapes_from_usd_stage(stage, *, body_names: Sequence[str] | None = None,
                 continue
             if prim.IsA(UsdGeom.Gprim):
                 prims.append(prim)
-        if prefer_collision and any(p.HasAPI(UsdPhysics.CollisionAPI) for p in prims):
-            prims = [p for p in prims if p.HasAPI(UsdPhysics.CollisionAPI)]
+        collision = [p for p in prims if p.HasAPI(UsdPhysics.CollisionAPI)]
+        visual = [p for p in prims if not p.HasAPI(UsdPhysics.CollisionAPI)]
+        if prefer_collision:
+            prims = collision or visual
+        else:
+            prims = visual or collision
         for prim in prims:
             if not include_invisible:
                 purpose = UsdGeom.Imageable(prim).GetPurposeAttr().Get()
@@ -188,9 +228,20 @@ def shapes_from_usd_stage(stage, *, body_names: Sequence[str] | None = None,
                     if mesh.open_edges:
                         open_meshes.append((path, mesh.open_edges))
 
-            shapes.append(FluidShape(body=rename.get(bname, bname), semiaxes=semi,
-                                     pos=pos, quat=quat, coef=coef,
-                                     mesh=mesh, volume=volume))
+            parts = []
+            if split_parts and kind == "Mesh" and geom is not None:
+                prim_pos, prim_quat, _ = _decompose(rel)
+                parts = _part_shapes(rename.get(bname, bname), geom[0], geom[1], prim_pos,
+                                     prim_quat, scale, coef, min_part_size)
+            whole = FluidShape(body=rename.get(bname, bname), semiaxes=semi,
+                               pos=pos, quat=quat, coef=coef, mesh=mesh, volume=volume)
+            if len(parts) >= 2:
+                whole.coef = np.zeros(5)
+                whole.virtual_mass = np.zeros(3)
+                whole.virtual_inertia = np.zeros(3)
+                shapes.extend(parts)
+                n_parts += len(parts)
+            shapes.append(whole)
 
     if not shapes:
         raise ValueError(
@@ -207,9 +258,10 @@ def shapes_from_usd_stage(stage, *, body_names: Sequence[str] | None = None,
             + ".  Repair them, or give those shapes an explicit `volume`.",
             stacklevel=2)
     if verbose:
-        print(f"[IsaacSwim] {len(shapes)} drag ellipsoids from USD geometry on "
+        print(f"[IsaacSwim] {len(shapes)} fluid shapes from USD geometry on "
               f"{len({s.body for s in shapes})} bodies "
-              f"(of {len(seen)} considered), skipped {len(skipped)}")
+              f"(of {len(seen)} considered), {n_parts} of them mesh parts, "
+              f"skipped {len(skipped)}")
         if meshed:
             ell = sum(s.ellipsoid_volume for s in meshed)
             true = sum(s.volume for s in meshed)

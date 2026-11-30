@@ -16,11 +16,15 @@ The [physics model](physics.md) gives the equations for drag, lift, added mass a
 
 Let IsaacSwim read the shapes from the robot, or describe them yourself.
 
-**Automatically.** One ellipsoid per geometry prim, sized the way MuJoCo sizes a
-geom with `fluidshape="ellipsoid"`: spheres, capsules, cylinders and boxes by
-their dimensions, meshes by their bounding box in the principal-inertia frame.
-Collision geometry is used when a body has any, visual geometry otherwise.
-Meshes also set the displaced volume and centre of buoyancy:
+**Automatically.** IsaacSwim reads each body's visual geometry (its collision
+geometry only if it has none) and sizes one ellipsoid per prim the way MuJoCo sizes
+a geom with `fluidshape="ellipsoid"`: spheres, capsules, cylinders and boxes by their
+dimensions, meshes by their bounding box in the principal-inertia frame. A mesh made
+of several closed parts, such as a vehicle frame of tubes, housings and plates, is
+split: each closed part at least 3 cm across gets its own drag ellipsoid, with Kutta
+lift off, parts inside a larger part are left out, and the whole mesh only displaces
+water, with its true volume and centre of buoyancy. Other meshes also set their
+shape's displaced volume and centre of buoyancy:
 
 ```python
 from isaacswim.isaaclab import Hydrodynamics, HydrodynamicsCfg
@@ -28,9 +32,12 @@ from isaacswim.isaaclab import Hydrodynamics, HydrodynamicsCfg
 hydro = Hydrodynamics(HydrodynamicsCfg(auto_shapes=True), robot)
 ```
 
-`auto_body_pattern` selects bodies. `auto_shapes="inertia"` instead fits one
-ellipsoid per body to its mass and inertia, with `body_density` setting each
-body's displaced volume from its mass.
+`auto_body_pattern` selects bodies. `auto_shapes="mujoco"` reads one ellipsoid per
+collision prim and splits nothing, exactly as MuJoCo reads geoms (see
+[Porting from MuJoCo](porting_from_mujoco.md)). `auto_shapes="inertia"` instead fits
+one ellipsoid per body to its mass and inertia, with `body_density` setting each
+body's displaced volume from its mass. The shapes do not trim the vehicle:
+`isaacswim.trim.solve_trim` adds the volume that makes it neutral and level.
 
 **From geometry, explicitly.** The same readers, for a stage, a USD file or a
 URDF:
@@ -101,9 +108,11 @@ For a neutrally buoyant model with gravity compensated elsewhere, set
 ## Added mass
 
 MuJoCo omits the acceleration term of added mass. `HydrodynamicsCfg(added_mass=True)`
-applies it without the unstable feedback of a finite difference: it recovers the
-forces PhysX added in the previous step and solves for the correction. Call
-`apply()` every physics step and `reset(env_ids)` after teleporting.
+applies it without the unstable feedback of multiplying the added mass by a
+finite-differenced acceleration: it uses the velocity change over the previous step
+to recover the forces PhysX applied, and applies the bounded correction
+−A(M+A)⁻¹(K+G) instead. Call `apply()` every physics step and `reset(env_ids)`
+after teleporting.
 
 ## Currents
 

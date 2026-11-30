@@ -13,6 +13,8 @@ __all__ = [
     "triangulate",
     "mesh_volume_centroid",
     "principal_obb",
+    "weld",
+    "connected_parts",
     "quat_mul",
     "quat_apply",
     "mat_to_quat",
@@ -90,6 +92,45 @@ def _open_edge_count(faces: np.ndarray) -> int:
     direction = np.where(e[:, 0] < e[:, 1], 1, -1)
     balance = np.bincount(inverse, weights=direction, minlength=len(counts))
     return int(((counts != 2) | (balance != 0)).sum())
+
+
+def weld(points: np.ndarray, faces: np.ndarray):
+    """Merge coincident vertices and drop degenerate faces."""
+    points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    faces = np.asarray(faces, dtype=np.int64).reshape(-1, 3)
+    uniq, inverse = np.unique(points, axis=0, return_inverse=True)
+    faces = inverse.reshape(-1)[faces]
+    keep = (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 2] != faces[:, 0])
+    return uniq, faces[keep]
+
+
+def connected_parts(points: np.ndarray, faces: np.ndarray):
+    """Connected parts of a welded mesh as (points, faces, closed)."""
+    faces = np.asarray(faces, dtype=np.int64).reshape(-1, 3)
+    n = len(points)
+    parent = np.arange(n)
+
+    def find(x):
+        root = x
+        while parent[root] != root:
+            root = parent[root]
+        while parent[x] != root:
+            parent[x], x = root, parent[x]
+        return root
+
+    for a, b, c in faces:
+        ra, rb, rc = find(a), find(b), find(c)
+        parent[rb] = ra
+        parent[find(rc)] = ra
+    roots = np.array([find(i) for i in range(n)])
+    face_root = roots[faces[:, 0]]
+    out = []
+    for r in np.unique(face_root):
+        f = faces[face_root == r]
+        used, local = np.unique(f, return_inverse=True)
+        f_local = local.reshape(-1, 3)
+        out.append((points[used], f_local, _open_edge_count(f_local) == 0))
+    return out
 
 
 def principal_obb(points: np.ndarray, faces: np.ndarray):

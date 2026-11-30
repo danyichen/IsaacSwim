@@ -6,7 +6,7 @@ still need checking.
 
 ## Import
 
-Convert the MJCF with Isaac Lab's importer and let `auto_shapes` read one
+Convert the MJCF with Isaac Lab's importer and let `auto_shapes="mujoco"` read one
 ellipsoid per geom, as MuJoCo does:
 
 ```python
@@ -23,12 +23,12 @@ robot = Articulation(ArticulationCfg(
                                              damping=0.0)},
 ))
 sim.reset()
-hydro = Hydrodynamics(HydrodynamicsCfg(auto_shapes=True, medium=Medium(density=1000.0)),
+hydro = Hydrodynamics(HydrodynamicsCfg(auto_shapes="mujoco", medium=Medium(density=1000.0)),
                       robot)
 ```
 
 The importer adds an empty `worldBody` articulation root, so name the real root
-body with `articulation_root_prim_path`. `auto_shapes` uses MuJoCo's default
+body with `articulation_root_prim_path`. `auto_shapes="mujoco"` uses MuJoCo's default
 fluid coefficients; a model that sets `fluidcoef` should transfer its shapes
 instead, as below.
 

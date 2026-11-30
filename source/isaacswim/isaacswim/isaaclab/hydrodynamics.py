@@ -104,15 +104,18 @@ def _auto_shapes(asset, cfg: HydrodynamicsCfg) -> list[FluidShape]:
     if mode == "inertia":
         return shapes_from_articulation(asset, pattern=cfg.auto_body_pattern,
                                         body_density=cfg.body_density)
-    if mode != "geometry":
-        raise ValueError(f"auto_shapes must be True, 'geometry' or 'inertia', not {mode!r}")
+    if mode not in ("geometry", "mujoco"):
+        raise ValueError("auto_shapes must be True, 'geometry', 'mujoco' or 'inertia', "
+                         f"not {mode!r}")
     from isaacswim.usd import shapes_from_articulation_usd
 
     names = [n for n in asset.body_names if re.fullmatch(cfg.auto_body_pattern, n)]
     if not names:
         raise ValueError(f"auto_body_pattern {cfg.auto_body_pattern!r} matches no body")
+    mujoco = mode == "mujoco"
     return shapes_from_articulation_usd(asset, body_names=names,
-                                        mesh_buoyancy=cfg.mesh_buoyancy)
+                                        mesh_buoyancy=cfg.mesh_buoyancy,
+                                        prefer_collision=mujoco, split_parts=not mujoco)
 
 
 class Hydrodynamics:

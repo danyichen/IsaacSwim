@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.2
+
+- `auto_shapes=True` now builds a vehicle the way the BlueROV2 example builder does:
+  it reads visual geometry, splits a multi-part mesh into its closed parts (one drag
+  ellipsoid per part at least 3 cm across, Kutta lift off, inner parts left out) and
+  keeps the whole mesh as a buoyancy-only shape. The previous behaviour, one
+  ellipsoid per collision prim as MuJoCo reads geoms, is `auto_shapes="mujoco"`.
+- `shapes_from_usd_stage` gains `split_parts` and `min_part_size`, and prefers visual
+  geometry by default (`prefer_collision=False`).
+
 ## 0.1.1
 
 - Fixed parallel environments failing to close on Isaac Lab 3.

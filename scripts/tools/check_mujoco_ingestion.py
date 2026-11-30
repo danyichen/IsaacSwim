@@ -182,7 +182,7 @@ def check(ok: bool, label: str, detail: str) -> None:
 
 
 print("\n1. shapes")
-got = shapes_from_articulation_usd(robot)
+got = shapes_from_articulation_usd(robot, prefer_collision=True, split_parts=False)
 check(len(got) == len(ref_shapes), "shape count", f"isaac {len(got)}, mujoco {len(ref_shapes)}")
 worst = 0.0
 for ref in ref_shapes:
@@ -205,7 +205,7 @@ check(worst < 1e-4, "shape geometry", f"worst relative difference {worst:.1e}")
 print("\n2. trajectory")
 body_names = list(robot.body_names)
 joint_names = list(robot.joint_names)
-hydro = Hydrodynamics(HydrodynamicsCfg(auto_shapes=True, medium=medium, buoyancy=False,
+hydro = Hydrodynamics(HydrodynamicsCfg(auto_shapes="mujoco", medium=medium, buoyancy=False,
                                        mesh_buoyancy=False), robot)
 ti = body_names.index("torso")
 jidx = [joint_names.index(n) for n in ("yaw", "pitch")]

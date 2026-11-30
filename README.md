@@ -15,17 +15,20 @@ https://github.com/user-attachments/assets/7d49cbf6-5a34-47af-9ca0-91c8da5710de
 
 ## Status
 
-Version 0.1.1 is a research beta for Isaac Sim 5.1 and Isaac Lab 2.3. Isaac Sim 6.2
+Version 0.1.2 is a research beta for Isaac Sim 5.1 and Isaac Lab 2.3. Isaac Sim 6.2
 and Isaac Lab 3.0 are supported as a research preview; see
 [installation](docs/installation.md#isaac-sim-6-and-isaac-lab-3).
 
 ## Benchmarks
 
 IsaacSwim, Stonefish 1.5 and HoloOcean 2.3 on one RTX 4070 / i7-13700F Linux
-machine. Stonefish is faster with one vehicle; IsaacSwim's batched physics
-scales better as the fleet grows in this workload. Accuracy uses native
-simulator rollouts against recorded BlueROV2 Heavy motion. The
-[benchmark methods](docs/benchmarks.md) describe the workloads and protocol.
+machine, each with its default settings. HoloOcean is fastest with up to 16
+vehicles; IsaacSwim's batched physics scales best as the fleet grows in this
+workload. Accuracy uses native simulator rollouts against recorded BlueROV2
+Heavy motion, two seconds ahead. The
+[benchmark methods](docs/benchmarks.md) describe the workloads and protocol, and how
+the accuracy ranking changes at shorter horizons and with IsaacSwim's propeller
+and motor model.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/bench_speed_dark.svg">
