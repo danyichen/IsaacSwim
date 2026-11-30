@@ -47,7 +47,8 @@ def test_part_shapes_fits_closed_parts_drops_small_open_and_inner():
     tiny = box([0.005, 0.005, 0.005], [1.0, 0.0, 0.0])
     open_p, open_f = box([0.05, 0.05, 0.05], [-0.6, 0, 0])
     pts, faces = combine(frame, side, inner, tiny, (open_p, open_f[:-1]), duplicate_vertices=True)
-    shapes = _part_shapes("base", pts, faces, np.zeros(3), IDQ, np.ones(3), np.asarray(DEFAULT_COEF), 0.03)
+    shapes = _part_shapes("base", pts, faces, np.zeros(3), IDQ, np.ones(3),
+                          np.asarray(DEFAULT_COEF), 0.03)
     assert len(shapes) == 2
     big = shapes[0]
     np.testing.assert_allclose(sorted(big.semiaxes), sorted([0.20, 0.05, 0.05]), atol=1e-9)

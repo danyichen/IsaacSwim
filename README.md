@@ -22,13 +22,9 @@ and Isaac Lab 3.0 are supported as a research preview; see
 ## Benchmarks
 
 IsaacSwim, Stonefish 1.5 and HoloOcean 2.3 on one RTX 4070 / i7-13700F Linux
-machine, each with its default settings. HoloOcean is fastest with up to 16
-vehicles; IsaacSwim's batched physics scales best as the fleet grows in this
-workload. Accuracy uses native simulator rollouts against recorded BlueROV2
+machine, each with its default settings. Accuracy uses native simulator rollouts against recorded BlueROV2
 Heavy motion, two seconds ahead. The
-[benchmark methods](docs/benchmarks.md) describe the workloads and protocol, and how
-the accuracy ranking changes at shorter horizons and with IsaacSwim's propeller
-and motor model.
+[benchmark methods](docs/benchmarks.md) describe the workloads and protocol.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/bench_speed_dark.svg">

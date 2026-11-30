@@ -100,7 +100,8 @@ def weld(points: np.ndarray, faces: np.ndarray):
     faces = np.asarray(faces, dtype=np.int64).reshape(-1, 3)
     uniq, inverse = np.unique(points, axis=0, return_inverse=True)
     faces = inverse.reshape(-1)[faces]
-    keep = (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 2] != faces[:, 0])
+    a, b, c = faces.T
+    keep = (a != b) & (b != c) & (c != a)
     return uniq, faces[keep]
 
 
