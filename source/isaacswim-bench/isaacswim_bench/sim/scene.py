@@ -15,8 +15,10 @@ from ..core import Joint, Prop, SceneSpec
 
 __all__ = [
     "spawn_props",
+    "prop_objects",
     "add_joints",
     "prop_hydrodynamics",
+    "prop_hydro",
     "write_pose",
     "set_joint_friction",
     "REFERENCE_SPEED",
@@ -35,10 +37,7 @@ def _shape_cfg(p: Prop, **kw):
     return sim_utils.CylinderCfg(radius=p.size[0], height=p.size[1], axis=p.axis, **kw)
 
 
-def spawn_props(
-    spec: SceneSpec, *, root="/World", origin=(0.0, 0.0, 0.0)
-) -> dict[str, RigidObject]:
-    out = {}
+def spawn_props(spec: SceneSpec, *, root="/World", origin=(0.0, 0.0, 0.0)) -> None:
     for p in spec.props:
         dynamic = p.kind == "dynamic"
         material = sim_utils.PreviewSurfaceCfg(
@@ -68,20 +67,21 @@ def spawn_props(
         if dynamic:
             kw["mass_props"] = sim_utils.MassPropertiesCfg(density=p.density)
         pos, quat = spec.pose(p.name)
-        out[p.name] = RigidObject(
-            RigidObjectCfg(
-                prim_path=f"{root}/props/{p.name}",
-                spawn=_shape_cfg(p, **kw),
-                init_state=RigidObjectCfg.InitialStateCfg(
-                    pos=tuple(float(v) for v in np.asarray(pos) + origin), rot=init_rot(quat)
-                ),
-            )
-        )
+        path = f"{root}/props/{p.name}"
+        cfg = _shape_cfg(p, **kw)
+        cfg.func(path, cfg, translation=tuple(float(v) for v in np.asarray(pos) + origin),
+                 orientation=init_rot(quat))
         if not dynamic:
-            _pin(f"{root}/props/{p.name}")
+            _pin(path)
         if p.kind == "visual":
-            _visual_inertia(f"{root}/props/{p.name}")
-    return out
+            _visual_inertia(path)
+
+
+def prop_objects(spec: SceneSpec, root: str) -> dict[str, RigidObject]:
+    return {
+        p.name: RigidObject(RigidObjectCfg(prim_path=f"{root}/props/{p.name}", spawn=None))
+        for p in spec.props
+    }
 
 
 def _visual_inertia(path: str) -> None:
@@ -142,35 +142,34 @@ def set_joint_friction(spec: SceneSpec, *, root="/World") -> None:
         drive.GetDampingAttr().Set(_damping_usd(j))
 
 
+def prop_hydro(p: Prop, obj) -> Hydrodynamics:
+    body = obj.body_names[0]
+    if p.shape == "box":
+        shape = FluidShape.box(body=body, half_extents=list(p.half_extents), volume=p.volume)
+    elif p.shape == "sphere":
+        shape = FluidShape.sphere(body=body, radius=p.size[0])
+    else:
+        shape = FluidShape.cylinder(
+            body=body, radius=p.size[0], half_length=p.size[1] / 2, axis=p.axis.lower()
+        )
+    return Hydrodynamics(
+        HydrodynamicsCfg(shapes=[shape], medium=Medium.sea_water(), buoyancy=True), obj
+    )
+
+
 def prop_hydrodynamics(spec: SceneSpec, objects: dict) -> dict[str, Hydrodynamics]:
     jointed = {j.body for j in spec.joints}
-    out = {}
-    for p in spec.props:
-        if p.kind != "dynamic" or p.name in jointed:
-            continue
-        obj = objects[p.name]
-        body = obj.body_names[0]
-        he = p.half_extents
-        if p.shape == "box":
-            shape = FluidShape.box(body=body, half_extents=list(he), volume=p.volume)
-        elif p.shape == "sphere":
-            shape = FluidShape.sphere(body=body, radius=p.size[0])
-        else:
-            shape = FluidShape.cylinder(
-                body=body, radius=p.size[0], half_length=p.size[1] / 2, axis=p.axis.lower()
-            )
-        out[p.name] = Hydrodynamics(
-            HydrodynamicsCfg(shapes=[shape], medium=Medium.sea_water(), buoyancy=True), obj
-        )
-    return out
+    return {
+        p.name: prop_hydro(p, objects[p.name])
+        for p in spec.props
+        if p.kind == "dynamic" and p.name not in jointed
+    }
 
 
-def write_pose(obj, pos, quat, device) -> None:
+def write_pose(obj, pos, quat, device, env_ids=None) -> None:
     pose = torch.tensor([[*pos, *quat]], dtype=torch.float32, device=device)
     vel = torch.zeros(1, 6, dtype=torch.float32, device=device)
-    if hasattr(obj, "write_root_pose_to_sim"):
-        _lab.write_root_pose(obj, pose)
-        _lab.write_root_velocity(obj, vel)
-    else:  # pragma: no cover
-        obj.write_root_state_to_sim(torch.cat([pose, vel], dim=1))
-    obj.reset()
+    ids = None if env_ids is None else torch.as_tensor(env_ids, dtype=torch.long, device=device)
+    _lab.write_root_pose(obj, pose, ids)
+    _lab.write_root_velocity(obj, vel, ids)
+    obj.reset(ids)

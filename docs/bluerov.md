@@ -15,6 +15,10 @@ free fall and joint tracking in air, and prints the joint order actions index
 into. The URDF step alone, `python -m isaacswim.assets.bluerov.build_urdf`, needs
 no Isaac Sim.
 
+The build records the IsaacSwim version and options that made it in
+`bluerov2_build.json`. When a different version of IsaacSwim first uses the vehicle, it
+rebuilds the vehicle with the same options, reusing the downloaded files.
+
 ## Sources
 
 | Part | Source | Licence |

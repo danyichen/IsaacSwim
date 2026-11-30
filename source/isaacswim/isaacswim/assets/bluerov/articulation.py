@@ -19,6 +19,11 @@ def gripper_shapes(asset_dir: Path) -> list:
 
 
 def robot_cfg(usd: Path, *, pos, quat, joint_pos: dict):
+    from isaacswim.assets import cache_dir
+    from isaacswim.assets.bluerov.stamp import ensure_built
+
+    if Path(usd).resolve().is_relative_to(cache_dir().resolve()):
+        ensure_built()
     import isaaclab.sim as sim_utils
     from isaaclab.actuators import ImplicitActuatorCfg
     from isaaclab.assets import ArticulationCfg

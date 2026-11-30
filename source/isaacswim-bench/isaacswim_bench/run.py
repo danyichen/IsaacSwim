@@ -87,7 +87,7 @@ def main(argv=None) -> int:
 
         from isaacswim.launch import prepare_launch
         AppLauncher.add_app_launcher_args(ap)
-        ap.set_defaults(device="cuda:0" if pre.num_envs > 1 else "cpu")
+        ap.set_defaults(device="cpu")
         args = ap.parse_args(argv)
         views = [] if args.views == "none" else args.views.split(",")
         args.enable_cameras = bool(views) or args.sonar or args.video

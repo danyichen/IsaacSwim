@@ -121,7 +121,7 @@ def main():
     env.rig.views["front"].eye = HULL_EYE
     advance = env.showcase.advance
     env.showcase.advance = lambda thrust=None, dt=0.0: advance(thrust, 0.0)
-    sonar = env.vehicle.sensors["sonar"]
+    sonar = env.mounted["sonar"]
     t0, n, frames, son_max, last = env.world.t, 0, 0, [], [None]
 
     def capture():
@@ -153,7 +153,7 @@ def main():
                 ex = env.expert
                 note = (f"task {env.stage + 1}/{len(env.task.sites)}: "
                         f"{ex.detail if ex else 'undock'}  |  "
-                        f"nav drift {np.linalg.norm((env.nav.pos - env.world.pos)[:2]):.2f} m")
+                        f"nav drift {np.linalg.norm((env.nav_pos - env.world.pos)[:2]):.2f} m")
                 print(f"step {k}  t={env.world.t:6.1f}  {ex.state if ex else 'dock':16s} {note}  "
                       f"pos {np.round(env.world.pos, 2)}", flush=True)
                 last[0].save(out / f"frame_{k:05d}.jpg", quality=88)

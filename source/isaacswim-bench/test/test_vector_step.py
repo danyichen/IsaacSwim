@@ -15,9 +15,14 @@ def vector_class(monkeypatch):
     module = types.ModuleType(parent)
     module.__path__ = []
     monkeypatch.setitem(sys.modules, parent, module)
-    monkeypatch.setitem(sys.modules, parent + ".env", types.SimpleNamespace(SimEnv=object))
+    monkeypatch.setitem(sys.modules, parent + ".env",
+                        types.SimpleNamespace(SimEnv=object, make_sim=None))
+    monkeypatch.setitem(sys.modules, parent + ".fleet", types.SimpleNamespace(Fleet=object))
     monkeypatch.setitem(sys.modules, "isaaclab", types.ModuleType("isaaclab"))
     monkeypatch.setitem(sys.modules, "isaaclab.sim", types.ModuleType("isaaclab.sim"))
+    bluerov = types.ModuleType("isaacswim.assets.bluerov")
+    bluerov.DEFAULT_USD = "vehicle.usda"
+    monkeypatch.setitem(sys.modules, "isaacswim.assets.bluerov", bluerov)
     path = Path(__file__).parents[1] / "isaacswim_bench/sim/vector.py"
     spec = importlib.util.spec_from_file_location(parent + ".vector", path)
     loaded = importlib.util.module_from_spec(spec)
@@ -53,14 +58,7 @@ class Slot:
         return action, None
 
     def _begin_control(self, command, dt):
-        return np.zeros(3), 0
-
-    def _before_physics(self, position, *_args, **_kwargs):
-        assert self.index not in self.shared.forces
-        self.shared.forces[self.index] = position
-
-    def _after_physics(self):
-        assert not self.shared.forces
+        self.shared.set_target(self.index, command.pos, command.yaw)
 
     def _snapshot(self):
         return types.SimpleNamespace(t=self._t, position=self.position)
@@ -75,18 +73,20 @@ class Clock:
         self.ticks = 0
         self.slots = []
 
-    def step(self, render):
+    def set_target(self, index, position, yaw):
+        self.forces[index] = position
+
+    def physics_step(self, props_all=True):
         assert len(self.forces) == len(self.slots)
         self.ticks += 1
         for slot in self.slots:
             slot.velocity += self.forces[slot.index] * slot.physics_dt
             slot.position += slot.velocity * slot.physics_dt
-        self.forces.clear()
 
 
 def construct(cls):
     vector = cls.__new__(cls)
-    vector.sim = Clock()
+    vector.sim = vector.fleet = Clock()
     vector.num_envs = 2
     vector.action_size = 1
     vector.envs = [Slot(i, vector.sim) for i in range(2)]
@@ -133,7 +133,6 @@ def test_initial_settling_defines_the_episode_start_state(vector_class, monkeypa
     monkeypatch.setitem(vector_class.reset.__globals__, "_Stats", lambda world: world.position)
     for slot in env.envs:
         slot._settle_target = (1.0, 0.0)
-        slot.vehicle = types.SimpleNamespace(time=0.0)
         slot.params = {}
         slot.actions.reset = lambda *args, **kwargs: None
         slot.world.arm_q = {}
@@ -147,4 +146,4 @@ def test_initial_settling_defines_the_episode_start_state(vector_class, monkeypa
     assert env.sim.ticks == 5
     np.testing.assert_allclose(observations["position"], [[0.15], [1.15]])
     np.testing.assert_allclose([slot._mem for slot in env.envs], [0.15, 1.15])
-    assert all(slot.world.t == slot.vehicle.time == 0.0 for slot in env.envs)
+    assert all(slot.world.t == 0.0 for slot in env.envs)

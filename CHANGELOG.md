@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Parallel task environments step as one batch: one articulation, water model, thruster
+  allocation, station keeper and navigation filter for every vehicle, and one rigid-body
+  view per prop when the environments share a task. Eight environments run 3.4 times
+  faster than before, and a single environment gives the same results as before.
+- Task environments default to the CPU physics device for parallel runs as well;
+  GPU PhysX's per-step latency makes it slower up to at least 64 environments.
+- A vehicle built by another IsaacSwim version is rebuilt automatically, with its
+  original build options, the first time it is used. The builder is also
+  `python -m isaacswim.assets.bluerov.build`.
+- `tests/full_check.py` installs a checkout into a fresh environment and runs it
+  end to end: vehicle build, tutorials, every task with cameras, video and recording,
+  parallel environments, policy evaluation, reinforcement learning and an upgrade.
+
 ## 0.1.2
 
 - `auto_shapes=True` now builds a vehicle the way the BlueROV2 example builder does:

@@ -7,7 +7,7 @@ import numpy as np
 
 from isaacswim.np_math import quat_apply, quat_mul, quat_to_rpy, rpy_to_quat
 
-__all__ = ["NavConfig", "Instruments", "DeadReckoning", "yaw_rotate"]
+__all__ = ["NavConfig", "Instruments", "DeadReckoning", "BatchNav", "yaw_rotate"]
 
 
 @dataclass
@@ -102,3 +102,101 @@ class DeadReckoning:
         self.pos[:2] += v_w[:2] * dt
         a = dt / (self.cfg.depth_tau + dt)
         self.pos[2] = (1.0 - a) * (self.pos[2] + v_w[2] * dt) + a * float(depth_z)
+
+
+def _qmul(a, b):
+    aw, ax, ay, az = a[:, 0], a[:, 1], a[:, 2], a[:, 3]
+    bw, bx, by, bz = b[:, 0], b[:, 1], b[:, 2], b[:, 3]
+    return np.stack([
+        aw * bw - ax * bx - ay * by - az * bz,
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+    ], axis=1)
+
+
+class BatchNav:
+    def __init__(self, num_envs: int, cfg: NavConfig):
+        self.num_envs = int(num_envs)
+        self.cfg = cfg
+        n = self.num_envs
+        self.pos = np.zeros((n, 3))
+        self.quat = np.tile([1.0, 0.0, 0.0, 0.0], (n, 1))
+        self.vel_b = np.zeros((n, 3))
+        self.ang_vel_b = np.zeros((n, 3))
+        self.lock = np.ones(n, dtype=bool)
+        self.clock = np.full(n, math.inf)
+        self.instruments: list[Instruments | None] = [None] * n
+        self._bias_q = np.tile([1.0, 0.0, 0.0, 0.0], (n, 1))
+        self._scale = np.ones(n)
+        self._max_alt = np.full(n, 30.0)
+
+    def reset(self, i: int, pos, quat, instruments: Instruments) -> None:
+        self.pos[i] = pos
+        self.quat[i] = quat
+        self.vel_b[i] = 0.0
+        self.ang_vel_b[i] = 0.0
+        self.lock[i] = True
+        self.clock[i] = math.inf
+        self.instruments[i] = instruments
+        self._bias_q[i] = rpy_to_quat((0.0, 0.0, instruments.heading_bias))
+        self._scale[i] = instruments.dvl_scale
+        self._max_alt[i] = instruments.max_altitude
+
+    def yaw(self, i: int) -> float:
+        return quat_to_rpy(self.quat[i])[2]
+
+    def update(self, dt: float, rows, pos, quat, lin_vel_b, ang_vel_b, seabed_z, states=None):
+        cfg = self.cfg
+        self.clock[rows] += dt
+        due = self.clock[rows] >= 1.0 / cfg.dvl_hz - 1e-9
+        self.clock[rows[due]] = 0.0
+        k = len(rows)
+        z = np.zeros((k, 10))
+        own = np.ones(k, dtype=bool)
+        for j, i in enumerate(rows):
+            ins = self.instruments[i]
+            if ins.os_dvl is not None or ins.os_baro is not None:
+                own[j] = False
+                continue
+            z[j, :6 + 3 * due[j] + 1] = ins.rng.standard_normal(7 + 3 * due[j])
+        n6 = z[:, 6:9]
+        last = np.where(due, 9, 6)
+        depth_noise = z[np.arange(k), last]
+
+        half = 0.5 * cfg.attitude_sigma * z[:, 0:3]
+        small = np.concatenate([np.ones((k, 1)), half], axis=1)
+        small /= np.linalg.norm(small, axis=1, keepdims=True)
+        q_meas = _qmul(self._bias_q[rows], _qmul(quat, small))
+        w_meas = ang_vel_b + cfg.gyro_sigma * z[:, 3:6]
+        alt = pos[:, 2] - seabed_z
+        dvl_ok = alt <= self._max_alt[rows]
+        dvl_v = (lin_vel_b + cfg.dvl_sigma * n6) * np.where(dvl_ok, self._scale[rows], 0.0)[:, None]
+        depth = pos[:, 2] + cfg.depth_sigma * depth_noise
+
+        for j in np.flatnonzero(~own):
+            i = rows[j]
+            ins = self.instruments[i]
+            state = None if states is None else states[j]
+            q_meas[j], w_meas[j] = ins.ahrs(quat[j], ang_vel_b[j])
+            if due[j]:
+                dvl_v[j], dvl_ok[j] = ins.dvl(lin_vel_b[j], float(alt[j]), state)
+            depth[j] = ins.depth_z(pos[j], state)
+
+        self.quat[rows] = q_meas
+        self.ang_vel_b[rows] = w_meas
+        lock = self.lock[rows]
+        lock[due] = dvl_ok[due]
+        self.lock[rows] = lock
+        vel = self.vel_b[rows]
+        fresh = due & lock
+        vel[fresh] = dvl_v[fresh]
+        vel[~lock] *= math.exp(-dt / cfg.dropout_tau)
+        self.vel_b[rows] = vel
+        w, u = q_meas[:, 0:1], q_meas[:, 1:4]
+        v_w = vel + 2.0 * np.cross(u, np.cross(u, vel) + w * vel)
+        p = self.pos[rows]
+        p[:, :2] += v_w[:, :2] * dt
+        a = dt / (cfg.depth_tau + dt)
+        p[:, 2] = (1.0 - a) * (p[:, 2] + v_w[:, 2] * dt) + a * depth
+        self.pos[rows] = p

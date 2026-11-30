@@ -22,7 +22,7 @@ def main():
     from isaacswim.launch import prepare_launch
 
     AppLauncher.add_app_launcher_args(parser)
-    parser.set_defaults(device="cuda:0")
+    parser.set_defaults(device="cpu")
     args = parser.parse_args()
     app = AppLauncher(prepare_launch(args)).app
     import numpy as np

@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import isaaclab.sim as sim_utils
 import numpy as np
 
+from isaacswim.assets.bluerov import DEFAULT_USD
+
 from .. import make_task
 from ..envbase import _Stats
-from .env import SimEnv
+from .env import SimEnv, make_sim
+from .fleet import Fleet
 
 
 def stack_observations(observations):
@@ -24,7 +28,7 @@ def stack_observations(observations):
 
 class VectorSimEnv:
     def __init__(
-        self, task, num_envs=1, *, device="cuda:0", spacing=250.0, physics_dt=1.0 / 120.0, **kwargs
+        self, task, num_envs=1, *, device="cpu", spacing=250.0, physics_dt=1.0 / 120.0, **kwargs
     ):
         if not isinstance(num_envs, int) or num_envs < 1:
             raise ValueError("num_envs must be a positive integer")
@@ -38,40 +42,33 @@ class VectorSimEnv:
         if any(t.seabed_z != seabed for t in tasks):
             raise ValueError("shared environments require the same seabed height")
         self.num_envs = num_envs
-        render = {}
-        if hasattr(sim_utils, "RenderCfg"):
-            antialiasing = kwargs.get("antialiasing", "auto")
-            render["render"] = sim_utils.RenderCfg(
-                antialiasing_mode="FXAA" if antialiasing == "auto" else antialiasing
-            )
-        self.sim = sim_utils.SimulationContext(
-            sim_utils.SimulationCfg(
-                dt=physics_dt,
-                device=device,
-                gravity=(0.0, 0.0, -9.81),
-                enable_scene_query_support=bool(kwargs.get("oceansim")),
-                **render,
-            )
-        )
+        self.sim = make_sim(physics_dt, device, antialiasing=kwargs.get("antialiasing", "auto"),
+                            oceansim=kwargs.get("oceansim", False))
         light = sim_utils.DomeLightCfg(intensity=900.0, color=(0.62, 0.78, 0.92))
         light.func("/World/DomeLight", light)
         ground = sim_utils.GroundPlaneCfg(color=(0.28, 0.26, 0.22), size=(10000, 10000))
         ground.func("/World/seabed", ground, translation=(0.0, 0.0, seabed))
+        usd = kwargs.pop("usd", DEFAULT_USD)
+        self.fleet = Fleet(self.sim, usd=Path(usd), physics_dt=physics_dt)
         width = math.ceil(math.sqrt(num_envs))
         self.envs = [
             SimEnv(
                 t,
-                sim=self.sim,
+                fleet=self.fleet,
+                usd=usd,
                 device=device,
                 physics_dt=physics_dt,
                 root=f"/World/envs/env_{i}",
                 origin=((i % width) * spacing, (i // width) * spacing, 0.0),
-                defer_initialize=True,
                 **kwargs,
             )
             for i, t in enumerate(tasks)
         ]
+        self.fleet.build()
+        for env in self.envs:
+            env.attach()
         self.sim.reset()
+        self.fleet.initialize()
         for env in self.envs:
             env.initialize()
         self.device = self.sim.device
@@ -99,14 +96,12 @@ class VectorSimEnv:
             self._ready[i] = True
             self._done[i] = False
         if first_reset and self._ready.all():
-            for _ in range(round(0.5 / self.envs[0].physics_dt)):
-                for env in self.envs:
-                    env._before_physics(*env._settle_target, None)
-                self.sim.step(render=False)
-                for env in self.envs:
-                    env._after_physics()
             for env in self.envs:
-                env._t = env.vehicle.time = 0.0
+                self.fleet.set_target(env.index, *env._settle_target)
+            for _ in range(round(0.5 / self.envs[0].physics_dt)):
+                self.fleet.physics_step()
+            for env in self.envs:
+                env._t = 0.0
                 env.world = env._snapshot()
                 env.actions.reset(*env._nav_pose(), env.world.arm_q, grip=False)
                 env._mem = env.task.reset(env.params, env.world)
@@ -127,22 +122,16 @@ class VectorSimEnv:
             raise ValueError(
                 f"actions must be finite with shape {(self.num_envs, self.action_size)}"
             )
-        commands, motion, readings = [], [], []
+        commands, readings = [], []
         for env, action in zip(self.envs, actions):
             control, reading = env.split_action(action)
             readings.append(reading)
             pos, yaw = env._nav_pose()
             command = env.actions.apply(control, pos=pos, yaw=yaw)
             commands.append(command)
-            motion.append(env._begin_control(command, env.control_dt))
+            env._begin_control(command, env.control_dt)
         for k in range(self.envs[0].substeps):
-            for env, command, (velocity, rate) in zip(self.envs, commands, motion):
-                env._before_physics(
-                    command.pos, command.yaw, command.wrench, velocity, rate, props_all=k == 0
-                )
-            self.sim.step(render=False)
-            for env in self.envs:
-                env._after_physics()
+            self.fleet.physics_step(props_all=k == 0)
         results = []
         for env, command, reading in zip(self.envs, commands, readings):
             env._t += env.substeps * env.physics_dt

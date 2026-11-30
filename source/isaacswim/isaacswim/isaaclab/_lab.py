@@ -157,10 +157,11 @@ def write_joint_state(asset, pos: torch.Tensor, vel: torch.Tensor, env_ids=None)
         asset.write_joint_state_to_sim(pos, vel, None, env_ids)
 
 
-def set_joint_position_target(asset, target: torch.Tensor, joint_ids=None):
+def set_joint_position_target(asset, target: torch.Tensor, joint_ids=None, env_ids=None):
+    kw = {} if env_ids is None else {"env_ids": env_ids}
     if is_lab3(asset):
-        return asset.set_joint_position_target_index(target=target, joint_ids=joint_ids)
-    return asset.set_joint_position_target(target, joint_ids=joint_ids)
+        return asset.set_joint_position_target_index(target=target, joint_ids=joint_ids, **kw)
+    return asset.set_joint_position_target(target, joint_ids=joint_ids, **kw)
 
 
 def set_joint_effort_target(asset, target: torch.Tensor, joint_ids=None):

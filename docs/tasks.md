@@ -101,12 +101,17 @@ and `VectorSimEnv` runs environments in parallel with independent resets:
 ```python
 from isaacswim_bench.sim import VectorSimEnv
 
-env = VectorSimEnv("valve_turn", num_envs=8, device="cuda:0", views=())
+env = VectorSimEnv("valve_turn", num_envs=8, views=())
 obs, info = env.reset(seed=0)
 obs, reward, terminated, truncated, info = env.step(env.expert_action())
 done = (terminated | truncated).nonzero()[0].tolist()
 env.reset(seed=[1000 + i for i in done], env_ids=done)
 ```
+
+`VectorSimEnv` steps every vehicle as one batch on the CPU physics device by default;
+on an i7-13700F, eight environments run at about 17 times real time in total and 64 at
+about 37 times. GPU PhysX adds a fixed delay to every step, which makes it slower at
+these sizes.
 
 [`record_demos.py`](https://github.com/danyichen/IsaacSwim/blob/main/scripts/tutorials/record_demos.py) and
 [`parallel_envs.py`](https://github.com/danyichen/IsaacSwim/blob/main/scripts/tutorials/parallel_envs.py) are complete examples.

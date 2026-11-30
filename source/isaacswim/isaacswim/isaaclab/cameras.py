@@ -48,13 +48,14 @@ class ChaseView:
 class CameraRig:
     def __init__(self, robot, views: Mapping[str, LinkView | ChaseView], *,
                  size=(128, 128), water=None, prim_root: str = "/World/cam",
-                 clipping=(0.01, 60.0)):
+                 clipping=(0.01, 60.0), env: int = 0):
         import isaaclab.sim as sim_utils
         from isaaclab.sensors import Camera, CameraCfg
 
         from isaacswim.isaaclab.camera import UnderwaterCamera
 
         self.robot = robot
+        self.env = int(env)
         self.views = dict(views)
         self.cameras, self.underwater = {}, {}
         for name, view in self.views.items():
@@ -82,7 +83,7 @@ class CameraRig:
         import torch
 
         for name, view in self.views.items():
-            eye, target = view.pose(self.robot)
+            eye, target = view.pose(self.robot, self.env)
             cam = self.cameras[name]
             dev = cam.device
             cam.set_world_poses_from_view(
@@ -106,15 +107,16 @@ class ShowcaseVideo:
     def __init__(self, robot, *, close: LinkView | None, chase: ChaseView | None = None,
                  height: int = 540, water=None, thrusters=None, current=None,
                  seabed_z: float = -0.55, prim_root: str = "/World/video_cam",
-                 arrows: dict | None = None, specks: dict | None = None):
+                 arrows: dict | None = None, specks: dict | None = None, env: int = 0):
         h = int(height) // 2 * 2
         views = {"chase": chase or ChaseView()}
         size = {"chase": (h, h * 16 // 9 // 2 * 2)}
         if close is not None:
             views["close"], size["close"] = close, (h, h * 4 // 3 // 2 * 2)
         self.rig = CameraRig(robot, views, size=size,
-                             water=water, prim_root=prim_root)
+                             water=water, prim_root=prim_root, env=env)
         self.robot = robot
+        self.env = int(env)
         self.thrusters = thrusters
         self.current = current
         self._seabed_z = float(seabed_z)
@@ -127,11 +129,12 @@ class ShowcaseVideo:
     def _drawings(self):
         if self.arrows is None and self.thrusters is not None:
             from isaacswim.isaaclab.markers import ThrusterVisuals
-            self.arrows = ThrusterVisuals(self.thrusters, self.robot, **self._arrow_kw)
+            self.arrows = ThrusterVisuals(self.thrusters, self.robot, env=self.env,
+                                          **self._arrow_kw)
         if self.specks is None and self.current is not None:
             from isaacswim.isaaclab.markers import CurrentVisuals
             self.specks = CurrentVisuals(self.current, self.robot, seabed_z=self._seabed_z,
-                                         **self._speck_kw)
+                                         env=self.env, **self._speck_kw)
 
     def reset(self, current=None) -> None:
         if current is not None:

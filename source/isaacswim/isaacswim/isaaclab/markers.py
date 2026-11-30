@@ -16,6 +16,8 @@ ARROW_AXIS = np.array([1.0, 0.0, 0.0])
 
 
 class ThrusterVisuals:
+    env = 0
+
     def __init__(
         self,
         thr,
@@ -31,6 +33,7 @@ class ThrusterVisuals:
         girth: float = 0.07,
         standoff: float = 0.075,
         max_rev_per_s: float = 4.0,
+        env: int = 0,
     ):
         from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg
         from isaaclab.markers.config import GREEN_ARROW_X_MARKER_CFG
@@ -38,6 +41,7 @@ class ThrusterVisuals:
         self.thr = getattr(thr, "array", thr)
         self.body = body
         self.robot = robot
+        self.env = int(env)
         if scale not in ("linear", "log"):
             raise ValueError(f"scale must be 'linear' or 'log', not {scale!r}")
         self.scale = scale
@@ -102,8 +106,8 @@ class ThrusterVisuals:
         from pxr import Gf
 
         t = np.asarray(thrust, dtype=np.float64).reshape(self.n)
-        root_p = _lab.data(self.robot).root_pos_w[0].detach().cpu().numpy()
-        root_q = _lab.data(self.robot).root_quat_w[0].detach().cpu().numpy()
+        root_p = _lab.data(self.robot).root_pos_w[self.env].detach().cpu().numpy()
+        root_q = _lab.data(self.robot).root_quat_w[self.env].detach().cpu().numpy()
 
         pos = np.zeros((self.n, 3))
         quats = np.zeros((self.n, 4))
@@ -151,6 +155,8 @@ class ThrusterVisuals:
 
 
 class CurrentVisuals:
+    env = 0
+
     def __init__(
         self,
         gusts,
@@ -166,12 +172,14 @@ class CurrentVisuals:
         jitter_tau: float = 0.9,
         emit: float = 0.5,
         marker_path="/Visuals/current",
+        env: int = 0,
     ):
         import isaaclab.sim as sim_utils
         from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg
 
         self.gusts = gusts
         self.robot = robot
+        self.env = int(env)
         self.seabed_z = float(seabed_z)
         self.box = np.asarray(box, dtype=float)
         self.n = int(n)
@@ -233,7 +241,7 @@ class CurrentVisuals:
         import torch
 
         dev = self.robot.device
-        root = _lab.data(self.robot).root_pos_w[0].detach().cpu().numpy().astype(np.float64)
+        root = _lab.data(self.robot).root_pos_w[self.env].detach().cpu().numpy().astype(np.float64)
         lo, hi = self._bounds(root)
         if self.p is None:
             self.p = lo + self._rng.random((self.n, 3)) * self.box

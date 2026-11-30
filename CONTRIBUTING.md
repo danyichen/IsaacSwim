@@ -17,6 +17,22 @@ ruff check source scripts
 and `isaacswim_bench.sim` need Isaac Sim. Test them against doubles where
 possible, and say in the pull request what you ran in Isaac Sim.
 
+## Full check
+
+Run the full check before every push. On a Linux machine with an NVIDIA GPU and Isaac
+Lab, it installs the checkout into a new virtual environment and uses it as a user
+would: it builds the vehicle into an empty cache, runs the tutorials, every task with
+cameras, video and recording, sonar replay, parallel environments, a policy,
+reinforcement learning and an upgrade from an older vehicle build, and checks each
+result.
+
+```bash
+"${ISAACLAB_PATH}/isaaclab.sh" -p tests/full_check.py --workspace /tmp/isaacswim-check
+```
+
+It needs network access for the vehicle's sources and takes about 10 minutes.
+`full_check.json` in the workspace records each stage.
+
 ## Conventions
 
 - Quaternions are `(w, x, y, z)`; units are SI.

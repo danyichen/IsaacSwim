@@ -3,31 +3,18 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import isaaclab.sim as sim_utils
 import numpy as np
-import torch
-from isaaclab.assets import Articulation
 
 from isaacswim import OceanSimWater
-from isaacswim.actuators import JointServos, ThrusterArray, Thrusters
-from isaacswim.assets.bluerov import (
-    BLUEROV2_DAMPING,
-    DEFAULT_USD,
-    AlphaIK,
-    StationKeeper,
-    build_hydro,
-    gripper_shapes,
-    robot_cfg,
-)
-from isaacswim.flow import GustyCurrent, Uniform
-from isaacswim.isaaclab import CameraRig, ChaseView, LinkView, ShowcaseVideo, Vehicle, _lab
+from isaacswim.assets.bluerov import DEFAULT_USD, AlphaIK, ensure_built
+from isaacswim.isaaclab import CameraRig, ChaseView, LinkView, ShowcaseVideo
 from isaacswim.np_math import wrap_pi
 
 from ..core import CurrentSpec, SceneSpec, Task, World, yaw_quat
 from ..envbase import PROPRIO_KEYS, SURFACE_Z, BenchEnv
-from ..nav import DeadReckoning, Instruments, NavConfig, yaw_rotate
+from ..nav import Instruments, NavConfig, yaw_rotate
 from ..platform import (
     ARM_JOINTS,
     GRIP_CLOSED,
@@ -39,8 +26,9 @@ from ..platform import (
     tool_world,
 )
 from . import scene as sc
+from .fleet import Fleet
 
-__all__ = ["SimEnv", "VIEWS"]
+__all__ = ["SimEnv", "VIEWS", "make_sim"]
 
 WATERS = {
     "clear_ocean": OceanSimWater(veil="seaclear"),
@@ -61,6 +49,33 @@ VIEWS = {
 
 
 CARROT_TAU = 0.5
+
+
+def make_sim(physics_dt: float, device: str, *, antialiasing="auto", oceansim=False):
+    render = {}
+    if hasattr(sim_utils, "RenderCfg"):
+        render["render"] = sim_utils.RenderCfg(
+            antialiasing_mode="FXAA" if antialiasing == "auto" else antialiasing
+        )
+    sim = sim_utils.SimulationContext(
+        sim_utils.SimulationCfg(
+            dt=physics_dt,
+            device=device,
+            gravity=(0.0, 0.0, -9.81),
+            enable_scene_query_support=bool(oceansim),
+            **render,
+        )
+    )
+    if not render and antialiasing is not None:
+        try:
+            import omni.replicator.core as rep
+
+            rep.settings.set_render_rtx_realtime(
+                antialiasing="DLAA" if antialiasing == "auto" else antialiasing
+            )
+        except Exception as exc:  # pragma: no cover
+            print(f"[isaacswim_bench] antialiasing not set: {exc}", flush=True)
+    return sim
 
 
 class SimEnv(BenchEnv):
@@ -87,18 +102,18 @@ class SimEnv(BenchEnv):
         nav_cfg: NavConfig | None = None,
         physics_dt: float = 1.0 / 120.0,
         layout_seed: int = 0,
-        sim=None,
+        fleet: Fleet | None = None,
         root="/World",
         origin=(0.0, 0.0, 0.0),
-        defer_initialize=False,
         **kw,
     ):
         self.root = root
         self.on_physics_step = None
         self.origin = np.asarray(origin, dtype=np.float64)
-        self._shared = sim is not None
-        self._defer_settle = defer_initialize
+        self._shared = fleet is not None
         usd = Path(usd)
+        if usd == Path(DEFAULT_USD):
+            ensure_built()
         if not usd.is_file():
             raise FileNotFoundError(
                 f"{usd} not found -- build the vehicle first: "
@@ -130,37 +145,20 @@ class SimEnv(BenchEnv):
             raise ValueError(f"nav must be 'dvl' or 'truth', not {nav!r}")
         self.nav_mode = nav
         self._sensor_noise = float(kw.get("sensor_noise", 1.0))
-        self.nav_cfg = (nav_cfg or NavConfig()).scaled(float(kw.get("sensor_noise", 1.0)))
-        self.nav = DeadReckoning(self.nav_cfg)
+        self.nav_cfg = (nav_cfg or NavConfig()).scaled(self._sensor_noise)
         self.instruments: Instruments | None = None
-        if antialiasing == "auto":
-            antialiasing = "FXAA" if hasattr(sim_utils, "RenderCfg") else "DLAA"
-        render = {}
-        if hasattr(sim_utils, "RenderCfg"):
-            render["render"] = sim_utils.RenderCfg(antialiasing_mode=antialiasing)
-        self.sim = sim or sim_utils.SimulationContext(
-            sim_utils.SimulationCfg(
-                dt=self.physics_dt,
-                device=device,
-                gravity=(0.0, 0.0, -9.81),
-                **render,
-                enable_scene_query_support=self.oceansim,
-            )
-        )
-        if not render and antialiasing is not None:
-            try:
-                import omni.replicator.core as rep
-
-                rep.settings.set_render_rtx_realtime(antialiasing=antialiasing)
-            except Exception as exc:  # pragma: no cover
-                print(f"[isaacswim_bench] antialiasing not set: {exc}", flush=True)
-        dome = sim_utils.DomeLightCfg(intensity=900.0, color=(0.62, 0.78, 0.92))
-        if not self._shared:
+        if fleet is None:
+            sim = make_sim(self.physics_dt, device, antialiasing=antialiasing,
+                           oceansim=self.oceansim)
+            fleet = Fleet(sim, usd=usd, physics_dt=self.physics_dt)
+            dome = sim_utils.DomeLightCfg(intensity=900.0, color=(0.62, 0.78, 0.92))
             dome.func("/World/DomeLight", dome)
-        ground = sim_utils.GroundPlaneCfg(color=layout.seabed_color)
-        if not self._shared:
+            ground = sim_utils.GroundPlaneCfg(color=layout.seabed_color)
             ground.func("/World/seabed", ground, translation=(0.0, 0.0, layout.seabed_z))
-        self.objects = sc.spawn_props(layout, root=self.root, origin=self.origin)
+        self.fleet = fleet
+        self.sim = fleet.sim
+        self.index = fleet.add(self)
+        sc.spawn_props(layout, root=self.root, origin=self.origin)
         sc.add_joints(layout, root=self.root, origin=self.origin)
         import omni.usd
 
@@ -172,16 +170,33 @@ class SimEnv(BenchEnv):
             origin=self.origin,
         )
         self.sonar_pitch = float(sonar_pitch)
-        cfg = robot_cfg(
-            usd,
-            pos=np.asarray(layout.spawn_pos) + self.origin,
-            quat=yaw_quat(layout.spawn_yaw),
-            joint_pos=self._joint_pose(layout),
+        fleet.spawn_vehicle(
+            self.root,
+            np.asarray(layout.spawn_pos) + self.origin,
+            yaw_quat(layout.spawn_yaw),
+            self._joint_pose(layout),
         )
-        cfg.prim_path = f"{self.root}/rov"
-        self.robot = Articulation(cfg)
+        self._device = device
+        self._attach = dict(water=water, image_size=image_size, video=video,
+                            video_height=video_height, video_close=video_close,
+                            video_specks=video_specks, sonar=sonar)
+        self.specks_in_views = bool(specks_in_views)
+        self.arrows_in_views = bool(arrows_in_views)
+        self.video_frame: np.ndarray | None = None
+        if not self._shared:
+            fleet.build()
+            self.attach()
+            self.sim.reset()
+            fleet.initialize()
+            self.initialize()
 
-        water = WATERS[water] if isinstance(water, str) else water
+    @property
+    def robot(self):
+        return self.fleet.robot
+
+    def attach(self) -> None:
+        a, task, device = self._attach, self.task, self._device
+        water = WATERS[a["water"]] if isinstance(a["water"], str) else a["water"]
         self.rig = None
         if self.views:
             self.rig = CameraRig(
@@ -190,17 +205,18 @@ class SimEnv(BenchEnv):
                     v: ChaseView(**task.video_view) if v == "chase" else replace(VIEWS[v])
                     for v in self.views
                 },
-                size=tuple(int(x) for x in image_size),
+                size=tuple(int(x) for x in a["image_size"]),
                 water=water,
                 prim_root=f"{self.root}/cam",
+                env=self.index,
             )
         self.showcase = None
-        if video:
+        if a["video"]:
             self.showcase = ShowcaseVideo(
                 self.robot,
-                close=replace(VIEWS["arm"]) if video_close else None,
+                close=replace(VIEWS["arm"]) if a["video_close"] else None,
                 chase=ChaseView(**task.video_view),
-                height=video_height,
+                height=a["video_height"],
                 water=water,
                 seabed_z=task.seabed_z,
                 prim_root=f"{self.root}/video_cam",
@@ -208,38 +224,27 @@ class SimEnv(BenchEnv):
                     "prim_root": f"{self.root}/rov",
                     "marker_path": f"{self.root}/thrust_arrows",
                 },
-                **({"specks": {**(video_specks or {}), "marker_path": f"{self.root}/current"}}),
+                specks={**(a["video_specks"] or {}), "marker_path": f"{self.root}/current"},
+                env=self.index,
             )
-        self.specks_in_views = bool(specks_in_views)
-        self.arrows_in_views = bool(arrows_in_views)
-        self.video_frame: np.ndarray | None = None
-
         mounted = {}
-        if sonar:
+        if a["sonar"]:
             mounted["sonar"] = self._mount_sonar(device)
         if self.oceansim:
             import isaacswim.oceansim as osim
 
             self._enable_oceansim()
-            k = float(kw.get("sensor_noise", 1.0))
             mounted["dvl_os"] = osim.DVL(
                 self._base_prim(),
                 name=self.root.replace("/", "_") + "_dvl",
                 max_range=10.0,
-                vel_cov=(0.003 * k) ** 2,
+                vel_cov=(0.003 * self._sensor_noise) ** 2,
                 device=device,
             )
+        self.mounted = mounted
+        self._followers = [s for s in mounted.values() if getattr(s, "mount", None)]
 
-        self._usd = usd
-        self._mounted = mounted
-        if not defer_initialize:
-            self.sim.reset()
-            self.initialize()
-
-    def initialize(self):
-        usd, task, layout = self._usd, self.task, self.layout
-        urdf = usd.with_suffix(".urdf")
-        mounted = self._mounted
+    def initialize(self) -> None:
         self.device = self.sim.device
         if self.oceansim:
             import isaacswim.oceansim as osim
@@ -247,7 +252,7 @@ class SimEnv(BenchEnv):
 
             water = Medium(surface_height=SURFACE_Z)
             sigma_pa = 0.01 * self._sensor_noise * water.density * 9.81
-            mounted["baro_os"] = osim.Barometer(
+            self.mounted["baro_os"] = osim.Barometer(
                 self._base_prim(),
                 water,
                 name=self.root.replace("/", "_") + "_baro",
@@ -255,41 +260,16 @@ class SimEnv(BenchEnv):
                 noise_cov=sigma_pa**2,
                 device=self.device,
             )
-
-        self.hydro, _ = build_hydro(
-            self.robot,
-            urdf,
-            current=(0.01, 0.0, 0.0),
-            surface_z=None,
-            seabed_z=task.seabed_z,
-            device=self.device,
-            extra_geom=gripper_shapes(usd.parent),
-        )
-        self.prop_hydro = sc.prop_hydrodynamics(layout, self.objects)
-        self._prop_moving: dict[str, bool] = {}
-        self.dynamic = [p.name for p in layout.props if p.kind == "dynamic"]
-        self.thrusters = Thrusters(ThrusterArray(usd.parent / "thrusters.json"), body="base_link")
-        self.vehicle = Vehicle(
-            self.robot,
-            hydro=self.hydro,
-            seabed_z=task.seabed_z,
-            actuators=[
-                self.thrusters,
-                JointServos(list(ARM_JOINTS), rate=0.5, name="arm"),
-                JointServos(["camera_mount_joint"], rate=0.5, name="camera"),
-                JointServos([GRIP_JOINT], name="gripper"),
-            ],
-            sensors=mounted,
-        )
-        self.keeper = StationKeeper(ki=(task.keeper_ki,) * 3, damping=BLUEROV2_DAMPING)
-        self._jidx = {n: i for i, n in enumerate(self.robot.joint_names)}
-        self._mounted = mounted
-        self._followers = [s for s in mounted.values() if getattr(s, "mount", None)]
-
+            self._followers = [s for s in self.mounted.values() if getattr(s, "mount", None)]
+        fleet = self.fleet
+        self.thrusters = fleet.thrusters
         if self.showcase is not None:
             self.showcase.thrusters = self.thrusters
-        self._static = {n: layout.pose(n) for n in layout.poses}
-        self._check_physics_dt()
+        self.dynamic = [p.name for p in self.layout.props if p.kind == "dynamic"]
+        self._static = {n: self.layout.pose(n) for n in self.layout.poses}
+        self._current = fleet.current.rows([self.index])
+        if self.index == 0:
+            self._check_physics_dt()
 
     @staticmethod
     def _joint_pose(spec: SceneSpec) -> dict:
@@ -330,8 +310,12 @@ class SimEnv(BenchEnv):
 
     @property
     def sonar_grid(self) -> dict | None:
-        sonar = self.vehicle.sensors.get("sonar") if hasattr(self, "vehicle") else None
+        sonar = getattr(self, "mounted", {}).get("sonar")
         return sonar.grid if sonar is not None and hasattr(sonar, "grid") else None
+
+    @property
+    def nav_pos(self) -> np.ndarray:
+        return self.fleet.nav.pos[self.index].copy()
 
     def _mount_sonar(self, device):
         import isaacswim.oceansim as osim
@@ -365,113 +349,84 @@ class SimEnv(BenchEnv):
                 f"{self.task.name}: this episode's props differ from the "
                 "stage's; a task may only re-pose its props between episodes"
             )
+        fleet, i = self.fleet, self.index
         self._static = {n: spec.pose(n) for n in spec.poses}
-        for name, obj in self.objects.items():
-            pos, quat = spec.pose(name)
-            sc.write_pose(obj, pos + self.origin, quat, self.device)
+        for p in spec.props:
+            pos, quat = spec.pose(p.name)
+            fleet.place_prop(i, p.name, np.asarray(pos) + self.origin, quat)
         if spec.joints:
             sc.set_joint_friction(spec, root=self.root)
-
-        r = self.robot
-        pose = torch.tensor(
-            [[*(np.asarray(spec.spawn_pos) + self.origin), *yaw_quat(spec.spawn_yaw)]],
-            dtype=torch.float32,
-            device=self.device,
-        )
-        _lab.write_root_pose(r, pose)
-        _lab.write_root_velocity(r, torch.zeros(1, 6, device=self.device))
-        q = _lab.data(r).default_joint_pos.clone()
-        for n, v in self._joint_pose(spec).items():
-            if n in self._jidx:
-                q[0, self._jidx[n]] = float(v)
-        _lab.write_joint_state(r, q, torch.zeros_like(q))
-        _lab.set_joint_position_target(r, q)
-        r.reset()
+        fleet.reset_vehicle(i, np.asarray(spec.spawn_pos) + self.origin, spec.spawn_yaw,
+                            self._joint_pose(spec))
 
         cur = spec.current
+        seed = None
         if any(cur.sigma) or type(self.task).current is not Task.current:
-            field = GustyCurrent(
-                mean=cur.mean,
-                sigma=cur.sigma,
-                tau=cur.tau,
-                seabed_z=spec.seabed_z,
-                device=self.device,
-                seed=int(self.rng.integers(2**31)),
-            )
-        else:
-            field = Uniform(cur.mean, seabed_z=spec.seabed_z, layer=1.5, device=self.device)
-        self._current = field
-        for h in (self.hydro, *self.prop_hydro.values()):
-            h.cfg.current_fn = field
-            h.set_medium(h.cfg.medium)
+            seed = int(self.rng.integers(2**31))
+        fleet.current.set(i, mean=cur.mean, sigma=cur.sigma, tau=cur.tau, seed=seed)
         if self.showcase is not None:
-            self.showcase.reset(current=field)
+            self.showcase.reset(current=self._current)
 
-        self.vehicle.reset()
-        self.keeper.reset()
-        self.keeper.ki[:] = self.task.keeper_ki
+        fleet.keeper.ki[i] = self.task.keeper_ki
         self.instruments = Instruments(
             self.nav_cfg,
             np.random.default_rng([int(self.seed or 0), 0x4E4156]),
-            dvl=self._mounted.get("dvl_os"),
-            barometer=self._mounted.get("baro_os"),
+            dvl=self.mounted.get("dvl_os"),
+            barometer=self.mounted.get("baro_os"),
             surface_z=SURFACE_Z,
         )
         spawn_q = np.asarray(yaw_quat(spec.spawn_yaw))
-        self.nav.reset(spec.spawn_pos, yaw_rotate(spawn_q, self.instruments.heading_bias))
-        self._dvl_clock = math.inf
-        self.vehicle.command(
-            {
-                "arm": {n: spec.arm[n] for n in ARM_JOINTS},
-                "camera": [float(spec.camera_tilt)],
-                "gripper": [GRIP_OPEN],
-            }
-        )
+        fleet.nav.reset(i, spec.spawn_pos, yaw_rotate(spawn_q, self.instruments.heading_bias),
+                        self.instruments)
+        fleet.set_servo(i, "arm", {n: spec.arm[n] for n in ARM_JOINTS})
+        fleet.set_servo(i, "camera", [float(spec.camera_tilt)])
+        fleet.set_servo(i, "gripper", [GRIP_OPEN])
         self._grip = False
         self._tilt = float(spec.camera_tilt)
-        self._scale = 1.0
         self._t = 0.0
         hold, hold_yaw = np.asarray(spec.spawn_pos, dtype=np.float64), spec.spawn_yaw
         if self.nav_mode == "dvl":
-            hold, hold_yaw = self.nav.pos.copy(), self.nav.yaw
+            hold, hold_yaw = self.nav_pos, fleet.nav.yaw(i)
         self._settle_target = (hold, hold_yaw)
-        if not self._defer_settle:
+        if not self._shared:
+            fleet.set_target(i, hold, hold_yaw)
             for _ in range(int(0.5 / self.physics_dt)):
-                self._physics_step(hold, hold_yaw, None)
+                fleet.physics_step()
         self._t = 0.0
-        self.vehicle.time = 0.0
         self._carrot = None
         return self._snapshot()
 
     def _set_current(self, current: CurrentSpec) -> None:
-        f = self._current
-        f.mean = np.asarray(current.mean, dtype=np.float64)
-        f.sigma = np.asarray(current.sigma, dtype=np.float64)
+        c = self.fleet.current
+        c.set(self.index, mean=current.mean, sigma=current.sigma, tau=c.tau[self.index],
+              reset=False)
 
     def _set_keeper_ki(self, ki: float) -> None:
-        self.keeper.ki[:] = float(ki)
+        self.fleet.keeper.ki[self.index] = float(ki)
 
-    def _begin_control(self, sp, dt: float):
+    def _begin_control(self, sp, dt: float) -> None:
+        fleet, i = self.fleet, self.index
         self._grip = bool(sp.grip)
-        self.vehicle.command({"arm": sp.arm, "gripper": [GRIP_CLOSED if self._grip else GRIP_OPEN]})
-        self._scale = 1.0
+        fleet.set_servo(i, "arm", sp.arm)
+        fleet.set_servo(i, "gripper", [GRIP_CLOSED if self._grip else GRIP_OPEN])
+        fleet.scale[i] = 1.0
         if self._carrot is None:
             self._carrot_vel = np.zeros(4)
         else:
-            v_max = self.keeper.v_max
+            v_max = fleet.keeper.v_max
             raw = np.append(
                 np.clip((sp.pos - self._carrot[0]) / dt, -v_max, v_max),
                 np.clip(wrap_pi(sp.yaw - self._carrot[1]) / dt, -1.0, 1.0),
             )
             self._carrot_vel += (raw - self._carrot_vel) * dt / (CARROT_TAU + dt)
         self._carrot = (np.array(sp.pos, dtype=np.float64), float(sp.yaw))
-        vel, rate = self._carrot_vel[:3], float(self._carrot_vel[3])
-        return vel, rate
+        fleet.set_target(i, sp.pos, sp.yaw, sp.wrench, self._carrot_vel[:3],
+                         float(self._carrot_vel[3]))
 
     def _advance(self, sp, dt: float) -> World:
-        vel, rate = self._begin_control(sp, dt)
-        for i in range(self.substeps):
-            self._physics_step(sp.pos, sp.yaw, sp.wrench, vel, rate, props_all=i == 0)
+        self._begin_control(sp, dt)
+        for k in range(self.substeps):
+            self.fleet.physics_step(props_all=k == 0)
         self._t += self.substeps * self.physics_dt
         return self._snapshot()
 
@@ -479,76 +434,10 @@ class SimEnv(BenchEnv):
     def camera_tilt(self) -> float:
         return self._tilt
 
-    def _physics_step(self, *args, **kwargs):
-        self._before_physics(*args, **kwargs)
-        self.sim.step(render=False)
-        self._after_physics()
-        if self.on_physics_step is not None:
-            self.on_physics_step()
-
-    def _before_physics(self, pos, yaw, wrench, vel=None, rate=0.0, props_all=True) -> None:
-        d = _lab.data(self.robot)
-        p, q = d.root_pos_w[0].cpu().numpy() - self.origin, d.root_quat_w[0].cpu().numpy()
-        v, w = d.root_lin_vel_b[0].cpu().numpy(), d.root_ang_vel_b[0].cpu().numpy()
-        if self.nav_mode == "dvl":
-            self._navigate(p, q, v, w)
-            p, q, v, w = self.nav.pos, self.nav.quat, self.nav.vel_b, self.nav.ang_vel_b
-        if wrench is None:
-            wrench, _ = self.keeper.command(
-                pos_w=p,
-                quat_w=q,
-                lin_vel_b=v,
-                ang_vel_b=w,
-                target_pos=pos,
-                target_yaw=yaw,
-                dt=self.physics_dt,
-                target_vel=vel,
-                target_yaw_rate=rate,
-            )
-        self.vehicle.command({"thrusters": wrench})
-        self.vehicle.apply(self.physics_dt)
-        self._scale = min(self._scale, float(self.thrusters.info["scale"][0]))
-        for n, h in self.prop_hydro.items():
-            if props_all:
-                h.apply()
-                v = _lab.data(h.asset).body_com_vel_w[0, 0]
-                self._prop_moving[n] = bool(v[:3].norm() > 5e-3 or v[3:].norm() > 5e-2)
-            elif self._prop_moving.get(n, True):
-                h.apply()
-        for n in self.dynamic:
-            self.objects[n].write_data_to_sim()
-
-    def _after_physics(self):
-        d = _lab.data(self.robot)
-        self.vehicle.update(self.physics_dt)
-        if self._followers:
-            p, q = d.root_pos_w[0].cpu().numpy(), d.root_quat_w[0].cpu().numpy()
-            for s in self._followers:
-                s.follow(p, q)
-        for n in self.dynamic:
-            self.objects[n].update(self.physics_dt)
-
-    def _navigate(self, p, q, v, w) -> None:
-        ins, dt = self.instruments, self.physics_dt
-        state = None
-        if self.oceansim:
-            t = lambda x: torch.as_tensor(np.asarray(x, dtype=np.float32))[None]  # noqa: E731
-            state = SimpleNamespace(pos_w=t(p + self.origin), quat_w=t(q), lin_vel_b=t(v))
-        quat, rates = ins.ahrs(q, w)
-        dvl = None
-        ok = True
-        self._dvl_clock += dt
-        if self._dvl_clock >= 1.0 / self.nav_cfg.dvl_hz - 1e-9:
-            self._dvl_clock = 0.0
-            dvl, ok = ins.dvl(v, float(p[2]) - self.task.seabed_z, state)
-        self.nav.update(
-            dt, quat=quat, ang_vel_b=rates, depth_z=ins.depth_z(p, state), dvl=dvl, dvl_valid=ok
-        )
-
     def _nav_pose(self):
         if self.nav_mode == "truth":
             return super()._nav_pose()
-        return self.nav.pos.copy(), self.nav.yaw
+        return self.nav_pos, self.fleet.nav.yaw(self.index)
 
     def _nav_heading_error(self) -> float:
         if self.nav_mode == "truth" or self.instruments is None:
@@ -558,20 +447,21 @@ class SimEnv(BenchEnv):
     def report(self):
         out = super().report()
         if self.nav_mode == "dvl":
-            out["nav_drift_m"] = float(np.linalg.norm((self.nav.pos - self.world.pos)[:2]))
+            out["nav_drift_m"] = float(np.linalg.norm((self.nav_pos - self.world.pos)[:2]))
         return out
 
     def _snapshot(self) -> World:
-        d = _lab.data(self.robot)
-        np1 = lambda t: t[0].detach().cpu().numpy().astype(np.float64)  # noqa: E731
-        pos, quat = np1(d.root_pos_w) - self.origin, np1(d.root_quat_w)
-        jp = np1(d.joint_pos)
-        arm_q = {n: float(jp[self._jidx[n]]) for n in ARM_JOINTS}
+        fleet, i = self.fleet, self.index
+        view = fleet.fetch()
+        root = view["root"][i]
+        pos, quat = root[0:3] - self.origin, root[3:7].copy()
+        jp = view["joint_pos"][i]
+        jidx = fleet.jidx
+        arm_q = {n: float(jp[jidx[n]]) for n in ARM_JOINTS}
         tool, R = tool_world(pos, quat, self.arm, arm_q)
         objects = dict(self._static)
         for n in self.dynamic:
-            o = _lab.data(self.objects[n])
-            objects[n] = (np1(o.root_pos_w) - self.origin, np1(o.root_quat_w))
+            objects[n] = fleet.prop_pose(i, n, view)
         joints = {}
         for j in self.layout.joints:
             _, q = objects[j.body]
@@ -582,23 +472,23 @@ class SimEnv(BenchEnv):
             t=self._t,
             pos=pos,
             quat=quat,
-            lin_vel_b=np1(d.root_lin_vel_b),
-            ang_vel_b=np1(d.root_ang_vel_b),
+            lin_vel_b=root[7:10].copy(),
+            ang_vel_b=root[10:13].copy(),
             arm_q=arm_q,
-            grip_q=float(jp[self._jidx[GRIP_JOINT]]),
+            grip_q=float(jp[jidx[GRIP_JOINT]]),
             grip_closed=self._grip,
             tool_pos=tool,
             tool_R=R,
             objects=objects,
             joints=joints,
             seabed_z=self.task.seabed_z,
-            thrust_scale=self._scale,
+            thrust_scale=float(fleet.scale[i]),
         )
 
     def _extra_obs(self) -> dict:
         out = {}
         if self.showcase is not None:
-            self.showcase.advance(self.thrusters.thrust[0], self.control_dt)
+            self.showcase.advance(self.thrusters.thrust[self.index], self.control_dt)
         if self.rig is not None:
             if self.showcase is not None:
                 self.showcase.hide_drawings(
@@ -614,10 +504,17 @@ class SimEnv(BenchEnv):
             )
         if self.showcase is not None:
             self.video_frame = self.showcase.grab(self.sim.render, render_dt=self.physics_dt)
-        if self.vehicle.sensors:
-            if "sonar" in self.vehicle.sensors and self.rig is None and self.showcase is None:
+        if self.mounted:
+            if "sonar" in self.mounted and self.rig is None and self.showcase is None:
                 self.sim.render()
-            o = self.vehicle.observe()
+            state = self.fleet.vehicle_state(self.index)
+            o = {}
+            for name, sensor in self.mounted.items():
+                r = sensor.measure(state)
+                if isinstance(r, tuple):
+                    o[name], o[f"{name}/valid"] = r
+                else:
+                    o[name] = r
             np32 = lambda t: t.detach().cpu().numpy().astype(np.float32).reshape(-1)  # noqa: E731
             if "sonar" in o:
                 out["sonar"] = o["sonar"][0].detach().cpu().numpy().astype(np.float32)
