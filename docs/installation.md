@@ -15,22 +15,31 @@ The task framework is optional.
 
 Install [Isaac Lab](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/index.html)
 for your Isaac Sim version and set `ISAACLAB_PATH` to the checkout. Accept
-NVIDIA's licence for that interpreter before running unattended. Install with
-`--no-deps` so the simulator keeps its bundled torch.
+NVIDIA's licence for that interpreter before running unattended. Then install
+IsaacSwim into Isaac Lab's Python.
 
 Linux:
 
 ```bash
-"${ISAACLAB_PATH}/isaaclab.sh" -p -m pip install --no-deps -e source/isaacswim -e source/isaacswim-bench
-"${ISAACLAB_PATH}/isaaclab.sh" -p -m pip install xacro trimesh pycollada h5py \
-    imageio imageio-ffmpeg pillow opencv-python-headless
+"${ISAACLAB_PATH}/isaaclab.sh" -p -m pip install "isaacswim[build,video]" "isaacswim-bench[all]"
 ```
 
 Windows PowerShell:
 
 ```powershell
-& "$env:ISAACLAB_PATH/isaaclab.bat" -p -m pip install --no-deps -e source/isaacswim -e source/isaacswim-bench
-& "$env:ISAACLAB_PATH/isaaclab.bat" -p -m pip install xacro trimesh pycollada h5py imageio imageio-ffmpeg pillow opencv-python-headless
+& "$env:ISAACLAB_PATH/isaaclab.bat" -p -m pip install "isaacswim[build,video]" "isaacswim-bench[all]"
+```
+
+Leave out
+`isaacswim-bench[all]` if you only need the library.
+
+The tutorials and example scripts are in the repository. To run them, or to change
+IsaacSwim, install from a clone instead:
+
+```bash
+git clone https://github.com/danyichen/IsaacSwim
+cd IsaacSwim
+"${ISAACLAB_PATH}/isaaclab.sh" -p -m pip install -e "source/isaacswim[build,video]" -e "source/isaacswim-bench[all]"
 ```
 
 The remaining examples use the Linux launcher. On Windows, replace
@@ -87,12 +96,15 @@ See [BlueROV2 Heavy](bluerov.md). The core library does not need it.
 
 ## Optional components
 
-- **OceanSim** is an Isaac Sim extension, installed separately; see
-  [its instructions](https://github.com/umfieldrobotics/OceanSim) and
+- **OceanSim** is an Isaac Sim extension. The first time a script needs it, IsaacSwim
+  downloads the pinned commit into `ISAACSWIM_CACHE` unless Isaac Sim's `extsUser` or
+  `OCEANSIM_ROOT` already has a copy. `ISAACSWIM_OCEANSIM_INSTALL=0`, or
+  `--no-oceansim-install` on `isaacswim_bench.run`, turns the download off.
+  `python -m isaacswim.oceansim` downloads it ahead of time. See
   [OceanSim and ROS 2](ecosystem.md).
 - **ROS 2** uses Isaac Sim's bundled bridge; see [OceanSim and ROS 2](ecosystem.md#launching-with-ros-2).
 - **Training** needs Isaac Lab's RSL-RL dependencies.
-- **Demonstrations** need `h5py`; videos need `imageio` and `imageio-ffmpeg`.
+- **Porting from MuJoCo** needs `mujoco`.
 
 ## Next
 
@@ -101,10 +113,10 @@ Run your [first simulation](first_simulation.md).
 ## Without Isaac Sim
 
 The fluid model, buoyancy, currents, actuators, sensors and task logic run in a
-regular Python environment:
+regular Python environment with PyTorch:
 
 ```bash
-python -m pip install -e "source/isaacswim[all]" -e "source/isaacswim-bench[all]"
+python -m pip install torch "isaacswim[all]" "isaacswim-bench[all]"
 ```
 
 Extras: `mujoco` (model import and parity tests), `warp` (GPU kernels), `netcdf`

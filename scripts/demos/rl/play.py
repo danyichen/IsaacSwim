@@ -25,8 +25,8 @@ def main():
         parser.error("environment and step counts must be positive")
     if pre.agent_config and not pre.agent_config.is_file():
         parser.error("--agent-config must name an existing YAML file")
-    from isaaclab.app import AppLauncher
-    from rsl_rl.runners import OnPolicyRunner
+    from rsl_rl.runners import OnPolicyRunner  # isort: skip
+    from isaaclab.app import AppLauncher  # isort: skip
 
     from isaacswim.launch import prepare_launch
 

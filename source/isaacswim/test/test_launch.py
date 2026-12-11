@@ -111,6 +111,32 @@ def test_ros2_enables_the_bridge_on_the_bundled_libraries(windows, monkeypatch, 
     assert ros2.os.environ["PATH"].split(ros2.os.pathsep) == ["first", str(lib)]
 
 
+def test_linux_restarts_once_with_the_bundled_library_path(monkeypatch, tmp_path):
+    from isaacswim import ros2
+
+    lib = tmp_path / "humble" / "lib"
+    lib.mkdir(parents=True)
+    calls = []
+    monkeypatch.setattr(ros2, "_bundled_lib", lambda distro: lib)
+    monkeypatch.setattr(ros2.sys, "platform", "linux")
+    monkeypatch.setattr(ros2.sys, "orig_argv", ["python", "demo.py", "--out", "x"])
+    monkeypatch.setattr(ros2.os, "execve", lambda exe, argv, env: calls.append((argv, env)))
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/mine")
+    monkeypatch.delenv("ROS_DISTRO", raising=False)
+    monkeypatch.delenv("ISAACSWIM_ROS2_RESTARTED", raising=False)
+    ros2.setup_environment()
+    (argv, env), = calls
+    assert argv[1:] == ["demo.py", "--out", "x"]
+    assert env["LD_LIBRARY_PATH"] == f"/opt/mine{ros2.os.pathsep}{lib}"
+    assert env["ISAACSWIM_ROS2_RESTARTED"] == "1"
+
+    calls.clear()
+    monkeypatch.delenv("ROS_DISTRO", raising=False)
+    monkeypatch.setenv("ISAACSWIM_ROS2_RESTARTED", "1")
+    assert ros2.setup_environment()
+    assert not calls
+
+
 def test_a_sourced_ros2_is_left_alone(monkeypatch):
     from isaacswim import ros2
     monkeypatch.setenv("ROS_DISTRO", "jazzy")

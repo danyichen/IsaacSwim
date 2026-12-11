@@ -73,7 +73,7 @@ def run_vector(args, common, policy_factory):
         sonar=args.sonar,
         oceansim=args.oceansim,
         nav=args.nav,
-        video=args.video,
+        video=args.episode_video,
         video_height=args.video_height,
         antialiasing=args.antialiasing,
         **common,
@@ -111,7 +111,7 @@ def run_vector(args, common, policy_factory):
             policy.reset(child.instruction)
         if writers[i] is not None:
             writers[i].start(child)
-        if args.video:
+        if args.episode_video:
             from isaacswim.isaaclab import VideoWriter
 
             videos[i] = VideoWriter(

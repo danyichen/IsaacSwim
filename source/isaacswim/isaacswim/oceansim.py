@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import inspect
+import json
 import os
 
 import numpy as np
@@ -19,6 +20,9 @@ __all__ = [
     "enable",
     "available",
     "OCEANSIM_INSTALL_HINT",
+    "OCEANSIM_COMMIT",
+    "fetch",
+    "locate",
     "Sonar",
     "sonar_fan",
     "DVL",
@@ -28,14 +32,12 @@ __all__ = [
 ]
 
 OCEANSIM_INSTALL_HINT = (
-    "OceanSim is not importable.  It ships as an Isaac Sim *extension*, and cloning "
-    "it is not enough -- the extension has to be enabled before its Python exists:\n"
-    "  1. git clone https://github.com/umfieldrobotics/OceanSim "
-    "<isaacsim>/extsUser/OceanSim\n"
-    "  2. call isaacswim.oceansim.enable() after launching the app, or enable "
-    "OCEANSIM from Window -> Extensions in the GUI\n"
-    "Verified working on Isaac Sim 5.1 and 6.2 with extension id 'OceanSim-1.0.0'."
+    "OceanSim could not be loaded. IsaacSwim downloads it into ISAACSWIM_CACHE on first "
+    "use unless ISAACSWIM_OCEANSIM_INSTALL=0; set OCEANSIM_ROOT to use another copy. "
+    "Verified on Isaac Sim 5.1 and 6.2 with extension id 'OceanSim-1.0.0'."
 )
+OCEANSIM_COMMIT = "2809388b5a1dba5f3ebbf7737dc1a6de90a5063a"
+OCEANSIM_URL = "https://codeload.github.com/umfieldrobotics/OceanSim/tar.gz/{commit}"
 
 
 KIT_EXTENSIONS = ("isaacsim.sensors.physx", "isaacsim.sensors.camera",
@@ -65,28 +67,72 @@ if _deprecated_ext_folder():
     KIT_ARGS = f"--ext-folder {_deprecated_ext_folder()} {KIT_ARGS}"
 
 
-def enable(ext_root: str | None = None) -> bool:
+def cached_root():
+    from isaacswim.assets import cache_dir
+
+    return cache_dir() / "oceansim" / "OceanSim"
+
+
+def fetch(commit: str = OCEANSIM_COMMIT):
+    import shutil
+    import tarfile
+    import urllib.request
+
+    dest = cached_root()
+    stamp = dest / ".isaacswim_commit"
+    if stamp.is_file() and stamp.read_text().strip() == commit:
+        return dest
+    print(f"[IsaacSwim] downloading OceanSim {commit[:7]} into {dest}", flush=True)
+    tmp = dest.with_name(f".OceanSim-{os.getpid()}")
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    with urllib.request.urlopen(OCEANSIM_URL.format(commit=commit), timeout=120) as r:
+        with tarfile.open(fileobj=r, mode="r|gz") as tar:
+            for member in tar:
+                parts = member.name.split("/", 1)
+                if len(parts) < 2 or not parts[1] or parts[1].split("/")[0] == "media":
+                    continue
+                member.name = parts[1]
+                if hasattr(tarfile, "data_filter"):
+                    tar.extract(member, tmp, filter="data")
+                else:
+                    tar.extract(member, tmp)
+    assets = dest.parent / "assets"
+    assets.mkdir(exist_ok=True)
+    (tmp / "isaacsim" / "oceansim" / "utils" / "asset_path.json").write_text(
+        json.dumps({"asset_path": str(assets)}, indent=2))
+    (tmp / ".isaacswim_commit").write_text(commit)
+    shutil.rmtree(dest, ignore_errors=True)
+    tmp.rename(dest)
+    return dest
+
+
+def locate(install: bool | None = None) -> str | None:
+    from isaacswim.oceansim_render import _oceansim_roots
+
+    for root in _oceansim_roots():
+        if os.path.isfile(os.path.join(root, "config", "extension.toml")):
+            return root
+    if install is None:
+        install = os.environ.get("ISAACSWIM_OCEANSIM_INSTALL", "1").lower() not in (
+            "0", "false", "no")
+    return str(fetch()) if install else None
+
+
+def enable(ext_root: str | None = None, *, install: bool | None = None) -> bool:
     try:
         import omni.kit.app
     except ImportError as exc:
         raise ImportError("enable() needs a launched Isaac Sim app") from exc
 
     mgr = omni.kit.app.get_app().get_extension_manager()
-    roots = [ext_root] if ext_root else []
-    if not ext_root:
-        try:
-            import isaacsim
-            for base in getattr(isaacsim, "__path__", []):
-                cand = os.path.join(base, "extsUser")
-                if os.path.isdir(cand):
-                    roots.append(cand)
-        except Exception:
-            pass
-    for r in roots:
-        try:
-            mgr.add_path(str(r))
-        except Exception:
-            pass
+    root = ext_root or locate(install)
+    if root is None:
+        return False
+    try:
+        mgr.add_path(str(ext_root or os.path.dirname(root)))
+    except Exception:
+        pass
     for _ in range(3):
         omni.kit.app.get_app().update()
     for dep in KIT_EXTENSIONS:
@@ -669,3 +715,11 @@ def __getattr__(name: str):
     if name not in passthrough:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     return _oceansim_class(passthrough[name], name)
+
+
+if __name__ == "__main__":
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Find OceanSim, downloading it if missing.")
+    ap.add_argument("--no-install", action="store_true", help="only look for an existing copy")
+    print(locate(False if ap.parse_args().no_install else None) or OCEANSIM_INSTALL_HINT)

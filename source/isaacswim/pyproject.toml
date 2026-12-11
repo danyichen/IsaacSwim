@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "isaacswim"
-version = "0.1.2"
+version = "0.1.3"
 description = "Underwater robotics for NVIDIA Isaac Sim and Isaac Lab: hydrodynamics, buoyancy, currents, thrusters, sensors, an example vehicle"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,7 +21,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Physics",
 ]
-dependencies = ["numpy>=1.23", "torch>=2.0"]
+dependencies = ["numpy>=1.23"]
 
 [project.optional-dependencies]
 mujoco = ["mujoco>=3.14"]

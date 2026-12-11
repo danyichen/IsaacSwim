@@ -1,6 +1,7 @@
 """Install IsaacSwim from this checkout into a fresh environment and use it as a user would.
 
     "${ISAACLAB_PATH}/isaaclab.sh" -p tests/full_check.py --workspace /tmp/isaacswim-check
+    & "$env:ISAACLAB_PATH/isaaclab.bat" -p tests/full_check.py --workspace C:/isaacswim-check
 """
 
 from __future__ import annotations
@@ -19,6 +20,16 @@ REPO = Path(__file__).resolve().parents[1]
 TASKS = ("station_keep", "pipeline_inspect", "target_approach", "dock", "sample_collect",
          "valve_turn")
 REPLAYED = "sample_collect"
+WINDOWS = os.name == "nt"
+
+
+def isaac_sim_major() -> int:
+    from importlib.metadata import version
+
+    return int(version("isaacsim").split(".")[0])
+
+
+HEADLESS = [] if isaac_sim_major() >= 6 else ["--headless"]
 
 
 class Failed(Exception):
@@ -30,21 +41,25 @@ class Check:
         self.ws, self.isaaclab, self.keep_going = ws, isaaclab, keep_going
         self.src = ws / "IsaacSwim"
         self.venv = ws / "venv"
+        self.bin = self.venv / ("Scripts" if WINDOWS else "bin")
         self.cache = ws / "cache"
+        self.vcache = self.cache / "isaacsim6" if isaac_sim_major() >= 6 else self.cache
         self.logs = ws / "logs"
         self.results: list[dict] = []
         self.env = {k: v for k, v in os.environ.items()
                     if k not in ("CONDA_PREFIX", "CONDA_DEFAULT_ENV", "PYTHONPATH",
                                  "PYTHONHOME", "ISAACSWIM_CACHE", "VIRTUAL_ENV")}
         self.env.update(VIRTUAL_ENV=str(self.venv), ISAACSWIM_CACHE=str(self.cache),
-                        OMNI_KIT_ACCEPT_EULA="YES", PYTHONUNBUFFERED="1",
-                        PATH=f"{self.venv / 'bin'}{os.pathsep}{os.environ['PATH']}")
+                        ISAACLAB_PATH=str(isaaclab.parent), OMNI_KIT_ACCEPT_EULA="YES",
+                        PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8",
+                        PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}")
+        self.env.pop("OCEANSIM_ROOT", None)
 
     def run(self, name: str, cmd: list[str], timeout: float, cwd: Path | None = None) -> str:
         self.logs.mkdir(parents=True, exist_ok=True)
         log = self.logs / f"{len(self.results):02d}_{name}.log"
         t0 = time.monotonic()
-        with log.open("w") as f:
+        with log.open("w", encoding="utf-8") as f:
             f.write("$ " + " ".join(cmd) + "\n")
             f.flush()
             try:
@@ -52,18 +67,20 @@ class Check:
                                     stderr=subprocess.STDOUT, timeout=timeout).returncode
             except subprocess.TimeoutExpired:
                 rc = "timeout"
-        out = log.read_text(errors="replace")
+        out = log.read_text(encoding="utf-8", errors="replace")
         if rc != 0:
             tail = "\n".join(out.splitlines()[-25:])
             raise Failed(f"`{' '.join(cmd)}` exited with {rc} after "
                          f"{time.monotonic() - t0:.0f} s; see {log}\n{tail}")
         return out
 
-    def lab(self, name: str, *args, timeout: float = 1800) -> str:
+    def lab(self, name: str, *args, timeout: float = 1800, launcher: bool = False) -> str:
+        if WINDOWS and not launcher:
+            return self.python(name, *args, timeout=timeout)
         return self.run(name, [str(self.isaaclab), "-p", *map(str, args)], timeout)
 
     def python(self, name: str, *args, timeout: float = 600) -> str:
-        return self.run(name, [str(self.venv / "bin" / "python"), *map(str, args)], timeout)
+        return self.run(name, [str(self.bin / "python"), *map(str, args)], timeout)
 
     def stage(self, name: str, fn) -> None:
         print(f"[full_check] {name} ...", flush=True)
@@ -71,8 +88,8 @@ class Check:
         try:
             detail = fn() or ""
             ok, why = True, ""
-        except (Failed, AssertionError) as exc:
-            ok, why, detail = False, str(exc), ""
+        except Exception as exc:
+            ok, why, detail = False, f"{type(exc).__name__}: {exc}", ""
         seconds = round(time.monotonic() - t0, 1)
         self.results.append({"stage": name, "ok": ok, "seconds": seconds, "detail": detail,
                              "error": why})
@@ -86,6 +103,7 @@ class Check:
     def finish(self) -> int:
         failed = [r["stage"] for r in self.results if not r["ok"]]
         report = {"ok": not failed, "failed": failed, "stages": self.results}
+        report["platform"] = {"os": sys.platform, "isaac_sim": isaac_sim_major()}
         (self.ws / "full_check.json").write_text(json.dumps(report, indent=2))
         print("\n| stage | result | seconds | detail |\n|---|---|---|---|")
         for r in self.results:
@@ -172,21 +190,30 @@ def main() -> int:
     ap.add_argument("--workspace", type=Path, required=True,
                     help="an empty or missing directory; everything is created inside it")
     ap.add_argument("--isaaclab", type=Path,
-                    default=Path(os.environ.get("ISAACLAB_PATH", "")) / "isaaclab.sh")
+                    default=Path(os.environ.get("ISAACLAB_PATH", ""))
+                    / ("isaaclab.bat" if WINDOWS else "isaaclab.sh"))
+    ap.add_argument("--clone", metavar="URL",
+                    help="install from a fresh git clone of URL instead of this checkout")
     ap.add_argument("--num-envs", type=int, default=8)
-    ap.add_argument("--min-rtf", type=float, default=6.0,
+    ap.add_argument("--min-rtf", type=float, default=2.0 if WINDOWS else 6.0,
                     help="slowest acceptable simulated seconds per wall second, all "
-                         "parallel environments together")
+                         "parallel environments together, startup included")
     ap.add_argument("--keep-going", action="store_true", help="run every stage after a failure")
     args = ap.parse_args()
     ws = args.workspace.resolve()
     if ws.exists() and any(ws.iterdir()):
         ap.error(f"{ws} is not empty")
     if not args.isaaclab.is_file():
-        ap.error("set ISAACLAB_PATH or pass --isaaclab path/to/isaaclab.sh")
+        ap.error("set ISAACLAB_PATH or pass --isaaclab path/to/isaaclab.sh or .bat")
     ws.mkdir(parents=True, exist_ok=True)
     c = Check(ws, args.isaaclab.resolve(), args.keep_going)
     runs = c.src / "runs"
+
+    def clone():
+        c.run("git_clone", ["git", "clone", "--depth", "1", args.clone, str(c.src)], 600, cwd=ws)
+        rev = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=c.src,
+                             capture_output=True, text=True).stdout.strip()
+        return f"cloned {args.clone} at {rev}"
 
     def copy_checkout():
         files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=REPO,
@@ -205,15 +232,28 @@ def main() -> int:
     def install():
         c.run("venv", [sys.executable, "-m", "venv", "--system-site-packages", str(c.venv)],
               120, cwd=ws)
-        c.lab("pip_install", "-m", "pip", "install", "--no-deps",
-              "-e", "source/isaacswim", "-e", "source/isaacswim-bench", timeout=600)
-        c.lab("pip_deps", "-m", "pip", "install", "xacro", "trimesh", "pycollada", "h5py",
-              "imageio", "imageio-ffmpeg", "pillow", "opencv-python-headless", timeout=900)
-        out = c.lab("where", "-c", "import isaacswim, isaacswim_bench; "
-                    "print(isaacswim.__version__, isaacswim.__file__, isaacswim_bench.__file__)")
+        before = c.lab("pip_before", "-m", "pip", "freeze", launcher=True)
+        c.lab("pip_install", "-m", "pip", "install", "-e", "source/isaacswim[build,video]",
+              "-e", "source/isaacswim-bench[all]", timeout=900, launcher=True)
+        after = c.lab("pip_after", "-m", "pip", "freeze", launcher=True)
+        def pins(freeze):
+            lines = (line.split("==") for line in freeze.splitlines()
+                     if "==" in line and not line.startswith(("#", "-e")))
+            return {name.lower(): version for name, version in lines
+                    if not name.lower().startswith("isaacswim")}
+        old = pins(before)
+        changed = [f"{name} {old[name]} -> {version}" for name, version in pins(after).items()
+                   if old.get(name, version) != version]
+        assert not changed, f"the install changed Isaac Sim packages: {changed}"
+        where = ws / "where.py"
+        where.write_text("import isaacswim, isaacswim_bench\n"
+                         "print(isaacswim.__version__, isaacswim.__file__, "
+                         "isaacswim_bench.__file__)\n")
+        out = c.lab("where", where, launcher=True)
         line = out.strip().splitlines()[-1]
         version, *paths = line.split()
-        assert all(p.startswith(str(c.src)) for p in paths), f"imported from {paths}"
+        here = os.path.normcase(str(c.src))
+        assert all(os.path.normcase(p).startswith(here) for p in paths), f"imported from {paths}"
         return f"isaacswim {version} from the copy"
 
     def no_isaac():
@@ -227,8 +267,8 @@ def main() -> int:
 
     def build():
         c.lab("build_bluerov", "scripts/tools/build_bluerov.py", timeout=2400)
-        stamp = json.loads((c.cache / "bluerov2_build.json").read_text())
-        usd = c.cache / "bluerov2_heavy_robotiq" / "bluerov2_heavy_robotiq.usda"
+        stamp = json.loads((c.vcache / "bluerov2_build.json").read_text())
+        usd = c.vcache / "bluerov2_heavy_robotiq" / "bluerov2_heavy_robotiq.usda"
         assert usd.is_file(), f"{usd} missing after the build"
         c.lab("check_bluerov", "scripts/tools/check_bluerov.py", timeout=900)
         return f"built by {stamp['isaacswim']}, in-air checks pass"
@@ -296,7 +336,7 @@ def main() -> int:
                                     f"below {args.min_rtf}x"
         demos = inspect(c, "record_parallel", "record", runs / "parallel.hdf5", "")
         tut = c.lab("parallel_tutorial", "scripts/tutorials/parallel_envs.py", "--num-envs", 4,
-                    "--steps", 400, "--headless")
+                    "--steps", 400, *HEADLESS)
         assert '"completed_episodes"' in tut, "parallel_envs.py did not finish"
         return f"{s['successes']}/{s['episodes']} with {n} envs at {rtf:.1f}x real time " \
                f"including startup, {demos} merged"
@@ -313,16 +353,16 @@ def main() -> int:
         logs = runs / "rl"
         c.lab("rl_train", "scripts/demos/rl/train.py", "--task",
               "IsaacSwim-BlueROV-StationKeep-v0", "--num_envs", 32, "--max_iterations", 3,
-              "--log_root", logs, "--headless", timeout=1800)
+              "--log_root", logs, *HEADLESS, timeout=1800)
         ckpts = sorted(logs.rglob("model_*.pt"), key=lambda p: p.stat().st_mtime)
         assert ckpts, "training wrote no checkpoint"
         c.lab("rl_play", "scripts/demos/rl/play.py", "--task",
               "IsaacSwim-BlueROV-StationKeep-v0", "--checkpoint", ckpts[-1], "--num_envs", 2,
-              "--steps", 100, "--headless", timeout=900)
+              "--steps", 100, *HEADLESS, timeout=900)
         return f"trained 3 iterations, played {ckpts[-1].name}"
 
     def upgrade():
-        stamp = c.cache / "bluerov2_build.json"
+        stamp = c.vcache / "bluerov2_build.json"
         info = json.loads(stamp.read_text())
         current = info["isaacswim"]
         stamp.write_text(json.dumps({**info, "isaacswim": "0.0.0"}))
@@ -334,18 +374,78 @@ def main() -> int:
         assert summary(out)["successes"] == 1, "episode after the rebuild failed"
         return "outdated vehicle rebuilt automatically, episode succeeded"
 
-    c.stage("copy checkout", copy_checkout)
+    def oceansim():
+        out = c.python("oceansim_install", "-c", "from isaacswim import oceansim; "
+                       "print(oceansim.fetch())")
+        root = Path(out.strip().splitlines()[-1])
+        assert (root / "config" / "extension.toml").is_file(), f"no OceanSim extension in {root}"
+        c.env["OCEANSIM_ROOT"] = str(root)
+        return f"OceanSim downloaded; later stages load it from {root}"
+
+    def record_demos():
+        record = runs / "record_demos.hdf5"
+        c.lab("record_demos", "scripts/tutorials/record_demos.py", "--task", "dock",
+              "--episodes", 1, "--record", record, timeout=1200)
+        return f"recorded {inspect(c, 'record_record_demos', 'record', record, '')}"
+
+    def mujoco():
+        c.lab("pip_mujoco", "-m", "pip", "install", "mujoco", timeout=900)
+        out = c.python("port_from_mujoco", "scripts/tutorials/port_from_mujoco.py", "verify")
+        assert "PASS" in out, "the MuJoCo port changed the fluid forces"
+        work = runs / "mujoco_ingestion"
+        c.lab("mujoco_ingestion", "scripts/tools/check_mujoco_ingestion.py", "--out", work,
+              timeout=1200)
+        failures = json.loads((work / "comparison.json").read_text())["failures"]
+        assert not failures, f"MJCF import: {failures}"
+        return "fluid forces match MuJoCo; imported MJCF swimmer tracks MuJoCo's motion"
+
+    def oceansim_sensors():
+        out = runs / "oceansim_sensors"
+        c.lab("bluerov_oceansim", "scripts/demos/bluerov_oceansim.py", "--out", out,
+              "--seconds", 6, timeout=1200)
+        rep = json.loads((out / "oceansim_sensors.json").read_text())
+        assert rep["sonar_valid_frac"] >= 0.9, f"sonar valid {rep['sonar_valid_frac']}"
+        assert rep["camera_mean"] and rep["camera_mean"] > 5.0, "underwater camera is black"
+        return f"camera, sonar, DVL and barometer; sonar valid {rep['sonar_valid_frac']:.2f}"
+
+    def ecosystem():
+        out = runs / "ecosystem"
+        c.lab("ecosystem", "scripts/demos/ecosystem.py", "--out", out, timeout=1200)
+        rep = json.loads((out / "ecosystem.json").read_text())
+        assert not rep["validation_failures"], "; ".join(rep["validation_failures"])
+        assert rep.get("ros_messages"), "no ROS 2 messages"
+        return f"waves, sensors and {len(rep['ros_messages'])} ROS 2 topics; cmd_vel steered"
+
+    def reef_tour():
+        out = runs / "reef_tour"
+        c.lab("reef_tour", "scripts/demos/reef_tour/tour.py", "--out", out, "--panel", 240,
+              "--max-steps", 400, "--antialiasing", "FXAA", timeout=2400)
+        rep = json.loads((out / "summary.json").read_text())
+        assert rep["video_frames"] > 100, f"tour video has {rep['video_frames']} frames"
+        assert (out / "tour.mp4").stat().st_size > 50_000, "tour video is nearly empty"
+        return f"reef level downloaded, {rep['video_frames']} frames of the four-view tour"
+
+    if args.clone:
+        c.stage("fresh clone", clone)
+    else:
+        c.stage("copy checkout", copy_checkout)
     c.stage("fresh install", install)
     c.stage("without Isaac Sim", no_isaac)
     c.stage("build vehicle", build)
     c.stage("first simulation", first_swimmer)
+    c.stage("OceanSim download", oceansim)
     c.stage("custom task and scene", custom_scene)
     for task in TASKS:
         c.stage(f"{task}: cameras, video, recording", one_task(task))
     c.stage("replay recordings", replay)
+    c.stage("record demonstrations", record_demos)
     c.stage("parallel environments", parallel)
     c.stage("policy evaluation", policy)
     c.stage("reinforcement learning", rl)
+    c.stage("MuJoCo port and import", mujoco)
+    c.stage("OceanSim sensors", oceansim_sensors)
+    c.stage("OceanSim and ROS 2", ecosystem)
+    c.stage("reef course tour", reef_tour)
     c.stage("upgrade from an older build", upgrade)
     return c.finish()
 

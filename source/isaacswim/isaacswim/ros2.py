@@ -31,6 +31,8 @@ def setup_environment(distro: str = "humble", rmw: str = "rmw_fastrtps_cpp") -> 
     lib = _bundled_lib(distro)
     if lib is None:
         return False
+    if sys.platform != "win32" and str(lib) not in os.environ.get("LD_LIBRARY_PATH", ""):
+        _restart_with_library_path(lib)
     os.environ["ROS_DISTRO"] = distro
     os.environ.setdefault("RMW_IMPLEMENTATION", rmw)
     if sys.platform == "win32":
@@ -41,10 +43,20 @@ def setup_environment(distro: str = "humble", rmw: str = "rmw_fastrtps_cpp") -> 
         if middleware.is_file():
             import ctypes
             _RMW_DLL_HANDLES.append(ctypes.WinDLL(str(middleware)))
-    elif str(lib) not in os.environ.get("LD_LIBRARY_PATH", ""):
-        print(f"[isaacswim.ros2] for Isaac Sim's bundled ROS 2 {distro}, start with\n"
-              f"  export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:{lib}", flush=True)
     return True
+
+
+def _restart_with_library_path(lib: Path) -> None:
+    if os.environ.get("ISAACSWIM_ROS2_RESTARTED"):
+        print(f"[isaacswim.ros2] for Isaac Sim's bundled ROS 2, start with\n"
+              f"  export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:{lib}", flush=True)
+        return
+    paths = [p for p in os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep) if p]
+    env = dict(os.environ, LD_LIBRARY_PATH=os.pathsep.join([*paths, str(lib)]),
+               ISAACSWIM_ROS2_RESTARTED="1")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], env)
 
 
 def update() -> None:

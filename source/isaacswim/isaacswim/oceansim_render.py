@@ -145,6 +145,11 @@ def _oceansim_roots():
             roots.extend(glob.glob(os.path.join(base, "exts", "*oceansim*")))
     except Exception:
         pass
+    try:
+        from isaacswim.oceansim import cached_root
+        roots.append(str(cached_root()))
+    except Exception:
+        pass
     return [r for r in roots if os.path.isdir(r)]
 
 
@@ -165,8 +170,7 @@ def _load_renderer_utils_directly():
     from isaacswim.oceansim import OCEANSIM_INSTALL_HINT
     raise ImportError(
         f"{OCEANSIM_INSTALL_HINT}\n\nDirect load also failed; looked in: "
-        f"{tried or '(no candidate roots found)'}.  Set OCEANSIM_ROOT to the "
-        "clone if it lives somewhere else.")
+        f"{tried or '(no candidate roots found)'}.")
 
 
 def _rgba_u8(rgb):

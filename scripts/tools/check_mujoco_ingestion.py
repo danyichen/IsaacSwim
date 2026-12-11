@@ -8,6 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import mujoco
 from isaaclab.app import AppLauncher
 
 from isaacswim.launch import prepare_launch
@@ -25,7 +26,6 @@ app = AppLauncher(prepare_launch(args)).app
 import json  # noqa: E402
 
 import isaaclab.sim as sim_utils  # noqa: E402
-import mujoco  # noqa: E402
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 from isaaclab.actuators import ImplicitActuatorCfg  # noqa: E402

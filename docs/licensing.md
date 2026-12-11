@@ -9,6 +9,7 @@ not bring those materials under the project license.
 | MuJoCo fluid model | Apache-2.0 | A PyTorch reimplementation; attribution in NOTICE |
 | Demo reef level (release download) | Apache-2.0, original work; AI-generated limestone and sand albedo maps, other maps and all geometry procedural | Not in this repository or its wheels; fetched by the reef demo |
 | OceanSim water constants and image model | BSD-3-Clause | Constants and an implementation; full BSD notice in NOTICE |
+| OceanSim extension | BSD-3-Clause | Not in this repository or its wheels; downloaded at a pinned commit into the cache when first needed |
 | BlueROV2 Heavy description | uvms-simulator declares AGPL-3.0-or-later | A builder that downloads the pinned stock-vehicle files; no mesh files |
 | Reach Alpha 5 description and meshes | Reach Robotics' license, plus Reach's written simulation-use authorization (below) | A builder that downloads the pinned files from a source carrying Reach's license; no mesh files |
 | Robotiq 2F-85 Isaac Sim asset | Robotiq content BSD-3-Clause; portions from NVIDIA's asset CC BY 4.0 (attribution required, changes stated) | A downloader for the pinned `robotiq/isaacsim_assets` files and conversion code; no USD asset. Generated outputs carry both licenses and `ROBOTIQ_ASSET_SOURCE.txt` |

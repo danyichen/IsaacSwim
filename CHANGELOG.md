@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
 - Parallel task environments step as one batch: one articulation, water model, thruster
   allocation, station keeper and navigation filter for every vehicle, and one rigid-body
@@ -12,8 +12,24 @@
   original build options, the first time it is used. The builder is also
   `python -m isaacswim.assets.bluerov.build`.
 - `tests/full_check.py` installs a checkout into a fresh environment and runs it
-  end to end: vehicle build, tutorials, every task with cameras, video and recording,
-  parallel environments, policy evaluation, reinforcement learning and an upgrade.
+  end to end on Linux or Windows, with Isaac Sim 5 or 6: vehicle build, OceanSim
+  download, tutorials, every task with cameras, video and recording, parallel
+  environments, policy evaluation, reinforcement learning, MuJoCo porting, the OceanSim
+  and ROS 2 demos, the reef tour and an upgrade.
+- Neither package depends on torch any more, so one
+  `pip install "isaacswim[build,video]" "isaacswim-bench[all]"` installs IsaacSwim and
+  everything it uses into Isaac Lab's Python without touching the simulator's torch.
+  The `--no-deps` step and the separate dependency list are gone.
+- OceanSim downloads automatically, at a pinned commit, the first time a script needs
+  it and no copy is installed. `ISAACSWIM_OCEANSIM_INSTALL=0` or `--no-oceansim-install`
+  turns this off; `python -m isaacswim.oceansim` downloads it ahead of time.
+- `prepare_launch(ros2=True)` on Linux restarts the script once with Isaac Sim's bundled
+  ROS 2 libraries on `LD_LIBRARY_PATH`, so the bridge starts without a manual export.
+- `isaacswim_bench.run --video` works on Isaac Lab 3, which reads a `video` launch
+  argument of its own.
+- On Windows, `prepare_launch` loads `h5py` before Isaac Sim, whose DLLs otherwise break
+  recording demonstrations from some scripts. `scripts/demos/rl/play.py` imports RSL-RL
+  before Isaac Sim, as training does, which stops it crashing on Windows.
 
 ## 0.1.2
 

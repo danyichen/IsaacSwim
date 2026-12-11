@@ -59,8 +59,21 @@ def _exit_nonzero_on_error():
     sys.excepthook = hook
 
 
+def _load_native_modules_first() -> None:
+    if sys.platform != "win32":
+        return
+    import importlib
+
+    for name in ("h5py",):
+        try:
+            importlib.import_module(name)
+        except ImportError:
+            pass
+
+
 def prepare_launch(args, *, oceansim: bool = False, ros2: bool = False):
     _exit_nonzero_on_error()
+    _load_native_modules_first()
     get = args.get if isinstance(args, dict) else lambda k, d=None: getattr(args, k, d)
     renders = bool(get("enable_cameras", False)) or not get("headless", False)
     value = get("kit_args", "") or ""

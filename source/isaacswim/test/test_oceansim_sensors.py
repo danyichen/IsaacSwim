@@ -188,7 +188,7 @@ def test_barometer_refuses_unbounded_water(fakes):
 
 
 def test_without_oceansim_the_error_says_how_to_install():
-    with pytest.raises(ImportError, match="extsUser"):
+    with pytest.raises(ImportError, match="OCEANSIM_ROOT"):
         osim.Sonar(LINK)
 
 

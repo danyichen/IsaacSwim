@@ -1,6 +1,6 @@
 # IsaacSwim: Underwater robotics add-on for NVIDIA Isaac Sim and Isaac Lab.
 
-IsaacSwim adds MuJoCo's hydrodynamics, plus buoyancy, currents, thrusters and marine sensors to any articulation or rigid body. Made for
+IsaacSwim adds MuJoCo's hydrodynamics, plus buoyancy, currents, thrusters and marine sensors to Isaac Sim and Isaac Lab. Made for
 ROVs, AUVs, underwater manipulation, and swimming robots to run in the Isaac ecosystem. Optional
 [OceanSim](https://github.com/umfieldrobotics/OceanSim) integration provides
 underwater cameras, sonar and waves.
@@ -15,16 +15,16 @@ https://github.com/user-attachments/assets/7d49cbf6-5a34-47af-9ca0-91c8da5710de
 
 ## Status
 
-Version 0.1.2 is a research beta for Isaac Sim 5.1 and Isaac Lab 2.3. Isaac Sim 6.2
+Version 0.1.3 is a research beta for Isaac Sim 5.1 and Isaac Lab 2.3. Isaac Sim 6.2
 and Isaac Lab 3.0 are supported as a research preview; see
 [installation](docs/installation.md#isaac-sim-6-and-isaac-lab-3).
 
 ## Benchmarks
 
 IsaacSwim, Stonefish 1.5 and HoloOcean 2.3 on one RTX 4070 / i7-13700F Linux
-machine, each with its default settings. Accuracy uses native simulator rollouts against recorded BlueROV2
-Heavy motion, two seconds ahead. The
-[benchmark methods](docs/benchmarks.md) describe the workloads and protocol.
+machine. Accuracy uses native simulator rollouts against recorded BlueROV2
+Heavy motion. The
+[benchmark methods](docs/benchmarks.md) describe the protocol.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/bench_speed_dark.svg">

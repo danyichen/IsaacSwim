@@ -27,6 +27,9 @@ hydro = Hydrodynamics(HydrodynamicsCfg(auto_shapes="mujoco", medium=Medium(densi
                       robot)
 ```
 
+On Windows, `import mujoco` before `isaaclab.app` or `isaacsim`: once Isaac Sim is
+imported, MuJoCo's DLL fails to initialise.
+
 The importer adds an empty `worldBody` articulation root, so name the real root
 body with `articulation_root_prim_path`. `auto_shapes="mujoco"` uses MuJoCo's default
 fluid coefficients; a model that sets `fluidcoef` should transfer its shapes

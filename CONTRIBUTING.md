@@ -17,20 +17,26 @@ ruff check source scripts
 and `isaacswim_bench.sim` need Isaac Sim. Test them against doubles where
 possible, and say in the pull request what you ran in Isaac Sim.
 
-## Full check
+## End-to-end check
 
-Run the full check before every push. On a Linux machine with an NVIDIA GPU and Isaac
-Lab, it installs the checkout into a new virtual environment and uses it as a user
-would: it builds the vehicle into an empty cache, runs the tutorials, every task with
-cameras, video and recording, sonar replay, parallel environments, a policy,
-reinforcement learning and an upgrade from an older vehicle build, and checks each
-result.
+An end-to-end check is available and is recommended to be ran after major changes. It installs the checkout
+into a new virtual environment and uses it as a user would: it builds the vehicle and
+downloads OceanSim into an empty cache, then runs the tutorials, every task with
+cameras, video, sonar and recording, replay, parallel environments, a policy,
+reinforcement learning, MuJoCo porting and import, the OceanSim and ROS 2 demos, the
+reef course tour and an upgrade from an older vehicle build, and checks each result.
 
 ```bash
 "${ISAACLAB_PATH}/isaaclab.sh" -p tests/full_check.py --workspace /tmp/isaacswim-check
 ```
 
-It needs network access for the vehicle's sources and takes about 10 minutes.
+```powershell
+& "$env:ISAACLAB_PATH/isaaclab.bat" -p tests/full_check.py --workspace C:/isaacswim-check
+```
+
+Point `ISAACLAB_PATH` at an Isaac Lab 3 checkout to check Isaac Sim 6 as well.
+`--clone https://github.com/danyichen/IsaacSwim` installs from a fresh clone instead of
+the working tree. It needs network access and takes about 10 minutes on Linux and 30 on Windows.
 `full_check.json` in the workspace records each stage.
 
 ## Conventions

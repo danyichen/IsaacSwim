@@ -20,7 +20,8 @@ isaacswim.oceansim_render copies OceanSim's published water constants
 (https://github.com/umfieldrobotics/OceanSim, BSD-3-Clause, Copyright (c)
 2024-2025 The OceanSim Project Developers) and evaluates its
 underwater image model; OceanSim's kernels and sensors are imported from the
-installed extension, not distributed.
+installed extension, not distributed. When OceanSim is not installed,
+isaacswim.oceansim downloads it at a pinned commit into the local cache.
 
 isaacswim.assets downloads, at build time and into a local cache, third-party
 material that is NOT distributed with this product and is NOT covered by its

@@ -66,8 +66,8 @@ app = AppLauncher(args).app
 ```
 
 Without a sourced ROS 2 installation, `ros2=True` points the bridge at Isaac
-Sim's bundled ROS 2 libraries. On Linux it prints the library path to export
-before launch. On Isaac Lab 3, call `isaacswim.ros2.update()` after each control
+Sim's bundled ROS 2 libraries. On Linux the dynamic loader reads `LD_LIBRARY_PATH`
+only at startup, so the script restarts itself once with that path added. On Isaac Lab 3, call `isaacswim.ros2.update()` after each control
 step.
 
 ## Known issues

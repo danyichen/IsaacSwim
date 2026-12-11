@@ -43,7 +43,9 @@ def _args(argv=None):
                     help="station-keeper on dead-reckoned DVL navigation, or ground truth")
     ap.add_argument("--oceansim", action="store_true",
                     help="depth and DVL from OceanSim's barometer and raycast DVL")
-    ap.add_argument("--video", action="store_true",
+    ap.add_argument("--no-oceansim-install", action="store_true",
+                    help="do not download OceanSim when it is not installed")
+    ap.add_argument("--video", dest="episode_video", action="store_true",
                     help="an mp4 per episode: chase view with thrust arrows | wrist view")
     ap.add_argument("--video-height", type=int, default=540, help="video pixel height")
     ap.add_argument("--current-scale", type=float, default=1.0,
@@ -89,8 +91,10 @@ def main(argv=None) -> int:
         AppLauncher.add_app_launcher_args(ap)
         ap.set_defaults(device="cpu")
         args = ap.parse_args(argv)
+        if args.no_oceansim_install:
+            os.environ["ISAACSWIM_OCEANSIM_INSTALL"] = "0"
         views = [] if args.views == "none" else args.views.split(",")
-        args.enable_cameras = bool(views) or args.sonar or args.video
+        args.enable_cameras = bool(views) or args.sonar or args.episode_video
         args.headless = True
         sim_app = AppLauncher(prepare_launch(args, oceansim=args.sonar or args.oceansim)).app
 
@@ -116,7 +120,7 @@ def main(argv=None) -> int:
                      views=views, image_size=tuple(args.image_size),
                      water=None if args.water == "none" else args.water,
                      sonar=args.sonar, oceansim=args.oceansim, nav=args.nav,
-                     video=args.video, video_height=args.video_height,
+                     video=args.episode_video, video_height=args.video_height,
                      antialiasing=args.antialiasing,
                      **common)
 
@@ -139,7 +143,7 @@ def main(argv=None) -> int:
                 seed = args.seed0 + k
                 video = None
                 on_step = None
-                if args.video and args.plant == "sim":
+                if args.episode_video and args.plant == "sim":
                     from isaacswim.isaaclab import VideoWriter
                     video = VideoWriter(out / f"{task.name}_{seed}.mp4",
                                         fps=int(round(1.0 / env.control_dt)))
